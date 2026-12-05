@@ -8,6 +8,7 @@ import {
   acceptsVisibleProp,
   acceptsDelayProps,
   getStaggerChildMapping,
+  normalizeStaggerTime,
 } from './utils';
 import type { StaggerOneWayProps, StaggerProps } from './stagger-types';
 import { type StaggerHideMode, type StaggerDelayMode } from './stagger-types';
@@ -66,7 +67,7 @@ const StaggerOneWay: React.FC<StaggerOneWayProps> = ({
       <>
         {Object.entries(childMapping).map(([key, { element, index }]) => {
           const staggerIndex = reversed ? Object.keys(childMapping).length - 1 - index : index;
-          const delay = staggerIndex * itemDelay;
+          const delay = staggerIndex * normalizeStaggerTime(itemDelay);
 
           // Clone element with delay prop (for enter direction) or exitDelay prop (for exit direction)
           const delayProp = direction === 'enter' ? { delay } : { exitDelay: delay };
