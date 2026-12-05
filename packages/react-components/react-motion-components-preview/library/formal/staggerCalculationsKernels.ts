@@ -1,0 +1,89 @@
+//@ backend dafny
+
+export interface StaggerVisibilityResult {
+  readonly itemsVisibility: boolean[];
+  readonly totalDuration: number; //@ type real
+}
+
+export function getStaggerTotalDurationKernel(itemCount: number, itemDelay: number, itemDuration: number): number {
+  //@ type itemDelay real
+  //@ type itemDuration real
+  //@ type \result real
+  if (itemCount <= 0) {
+    return 0.0;
+  }
+  if (itemCount <= 1) {
+    return Math.max(0.0, itemDuration);
+  }
+  const staggerDuration = itemDelay * (itemCount - 1);
+  return Math.max(0.0, staggerDuration + itemDuration);
+}
+
+export function computeCompletedStepsKernel(
+  itemCount: number,
+  elapsed: number,
+  itemDelay: number,
+  isExit: boolean,
+): number {
+  //@ type elapsed real
+  //@ type itemDelay real
+  //@ requires itemCount > 0
+  if (itemDelay <= 0.0) {
+    return itemCount;
+  }
+  if (elapsed === 0.0) {
+    return isExit ? 0 : 1;
+  }
+  const stepsFromElapsedTime = Math.floor(elapsed / itemDelay) + 1;
+  return Math.min(itemCount, stepsFromElapsedTime);
+}
+
+export function isStaggerItemVisibleAtStep(
+  itemCount: number,
+  completedSteps: number,
+  idx: number,
+  isExit: boolean,
+  reversed: boolean,
+): boolean {
+  const fromStart = idx < completedSteps;
+  const fromEnd = idx >= itemCount - completedSteps;
+  const itemVisible = reversed ? fromEnd : fromStart;
+  return isExit ? !itemVisible : itemVisible;
+}
+
+export function buildStaggerVisibilityArrayFrom(
+  itemCount: number,
+  completedSteps: number,
+  isExit: boolean,
+  reversed: boolean,
+  idx: number,
+): boolean[] {
+  //@ requires 0 <= idx && idx <= itemCount
+  //@ decreases itemCount - idx
+  if (idx >= itemCount) {
+    return [];
+  }
+  const head = isStaggerItemVisibleAtStep(itemCount, completedSteps, idx, isExit, reversed);
+  const tail = buildStaggerVisibilityArrayFrom(itemCount, completedSteps, isExit, reversed, idx + 1);
+  return [head, ...tail];
+}
+
+export function staggerItemsVisibilityAtTimeKernel(
+  itemCount: number,
+  elapsed: number,
+  itemDelay: number,
+  itemDuration: number,
+  isExit: boolean,
+  reversed: boolean,
+): StaggerVisibilityResult {
+  //@ type elapsed real
+  //@ type itemDelay real
+  //@ type itemDuration real
+  if (itemCount <= 0) {
+    return { itemsVisibility: [], totalDuration: 0.0 };
+  }
+  const totalDuration = getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
+  const completedSteps = computeCompletedStepsKernel(itemCount, elapsed, itemDelay, isExit);
+  const itemsVisibility = buildStaggerVisibilityArrayFrom(itemCount, completedSteps, isExit, reversed, 0);
+  return { itemsVisibility, totalDuration };
+}

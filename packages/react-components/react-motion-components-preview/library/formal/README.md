@@ -1,0 +1,79 @@
+# `@fluentui/react-motion-components-preview` Formal Verification
+
+This directory contains LemmaScript + Dafny proofs for the pure stagger timing and visibility calculations in `src/choreography/Stagger/utils/stagger-calculations.ts` (`getStaggerTotalDuration` and `staggerItemsVisibilityAtTime`).
+
+No LemmaScript or Dafny packages are added to Fluent UI's `package.json` or `yarn.lock`. Verification runs via Penner's pinned toolchain (`lemmascript@0.6.18` and `dafny 4.11.0`).
+
+## Running verification
+
+From `/workspaces/penner`:
+
+```bash
+node scripts/lemmascript-verifier.mjs \
+  /workspaces/fluentui/packages/react-components/react-motion-components-preview/library/formal/staggerCalculationsKernels.manifest.json \
+  --mutations
+```
+
+To regenerate the Dafny model after editing `staggerCalculationsKernels.ts`:
+
+```bash
+cd /workspaces/fluentui/packages/react-components/react-motion-components-preview/library/formal && \
+  node /workspaces/penner/apps/storybook/node_modules/lemmascript/tools/dist/lsc.js \
+  regen --backend=dafny --time-limit=15 --extra-flags=--cores=2 staggerCalculationsKernels.ts
+```
+
+To run the Jest differential correspondence tests from `/workspaces/fluentui`:
+
+```bash
+yarn nx run react-motion-components-preview:test --testPathPatterns=staggerCalculationsKernels.test.ts
+```
+
+## Proof boundary and subset rationale
+
+`src/choreography/Stagger/utils/stagger-calculations.ts` imports `StaggerProps` and `motionTokens`, uses `Pick<...>` with destructured default parameters (`Option<number>`), and builds its output array with `Array.from`. Those constructs sit outside LemmaScript 0.6.18's TypeScript fragment.
+
+`staggerCalculationsKernels.ts` models the exact arithmetic and indexing of `getStaggerTotalDuration` and `staggerItemsVisibilityAtTime` using exact mathematical `real` values for `elapsed`, `itemDelay`, `itemDuration`, and `totalDuration` (so proofs cover both integer and fractional `DOMHighResTimeStamp` millisecond inputs) and `int` for `itemCount`, `completedSteps`, and array indices. `staggerCalculationsKernels.test.ts` checks exact equality between the verified kernels and the production exports across negative, zero, single, fractional, and multi-item inputs.
+
+## Proven laws
+
+All proofs verify with zero `assume`, `havoc`, `import`, or `{:axiom}` escapes (using import-free real product and floor-division monotonicity lemmas), and every law with preconditions has a parameterless non-vacuity witness lemma.
+
+- **`getStaggerTotalDurationKernel`:**
+  - `TotalDurationNonNegative`: result is always `>= 0`.
+  - `TotalDurationEmpty`: `itemCount <= 0 ==> result == 0`.
+  - `TotalDurationSingleItem`: `itemCount == 1 ==> result == max(0, itemDuration)`.
+  - `TotalDurationExactFormula`: `itemCount >= 1 ==> result == max(0, itemDelay * (itemCount - 1) + itemDuration)`.
+  - `TotalDurationMonotonicInItemCount`: non-decreasing in `itemCount` when `itemDelay >= 0`.
+  - `TotalDurationMonotonicInItemDelay`: non-decreasing in `itemDelay` when `itemCount >= 1`.
+  - `TotalDurationMonotonicInItemDuration`: non-decreasing in `itemDuration`.
+- **`staggerItemsVisibilityAtTimeKernel`:**
+  - `VisibilityLengthInvariant`: `itemsVisibility.length === max(0, itemCount)`.
+  - `ImmediateCompletionWhenDelayNonPositive`: when `itemCount > 0` and `itemDelay <= 0`, all items reach their final state immediately (`true` for enter, `false` for exit).
+  - `BoundaryAtElapsedZero`: when `itemCount > 0`, `itemDelay > 0`, and `elapsed === 0`, enter shows only index `0` (forward) or `itemCount - 1` (reversed), while exit keeps every item visible (`true`).
+  - `MonotonicProgressionInElapsed`: for `itemCount > 0`, `itemDelay > 0`, and `0 <= t1 <= t2`, visibility is pointwise monotonic and `CountVisible` is non-decreasing for enter and non-increasing for exit.
+  - `EnterExitComplementAfterZero`: whenever `itemDelay <= 0` or `elapsed !== 0`, exit visibility is the exact bitwise complement of enter visibility.
+  - `ReversedSymmetry`: `reversed: true` mirrors `reversed: false` (`vis_rev[i] === vis[itemCount - 1 - i]`) and is an involution.
+  - `CompletionAtTotalDuration`: for `itemCount > 0`, `itemDelay > 0`, `itemDuration >= 0`, and `elapsed >= totalDuration`, all items reach their final state for enter, and for exit whenever `itemCount >= 2 || itemDuration > 0`.
+
+## Confirmed-rejected defect witnesses
+
+`staggerCalculationsKernels.manifest.json` verifies that introducing any of these five defects causes proof verification to fail on the named law(s):
+
+1. Dropping `Math.max(0, ...)` clamp -> fails `TotalDurationNonNegative` and `TotalDurationExactFormula`.
+2. Omitting `+ 1` in `Math.floor(elapsed / itemDelay) + 1` -> fails `CompletionAtTotalDuration`.
+3. Changing `idx >= itemCount - completedSteps` to `idx > itemCount - completedSteps` -> fails `ReversedSymmetry`.
+4. Omitting exit inversion -> fails `EnterExitComplementAfterZero` and `BoundaryAtElapsedZero`.
+5. Returning `1` instead of `0` completed steps for exit at `elapsed === 0` -> fails `BoundaryAtElapsedZero`.
+
+## Upstream edge-case findings uncovered during formalization
+
+Verification surfaced three concrete edge-case behaviors in upstream `stagger-calculations.ts` (left unchanged on this branch so `formal/react-motion` stays strictly additive; candidates for standalone upstream follow-up PRs):
+
+1. **Single exiting item with `itemDuration === 0` and `itemDelay > 0` stays permanently visible in `useStaggerItemsVisibility` (`SingleExitingZeroDurationAnomaly`):** `getStaggerTotalDuration` returns `0`, while `staggerItemsVisibilityAtTime` hits the `elapsed === 0` exit branch (`completedSteps = 0`) and returns `itemsVisibility: [true]`. In `src/choreography/Stagger/useStaggerItemsVisibility.tsx`, frame 0 computes `elapsed = 0`, checks `if (elapsed < result.totalDuration)` (`0 < 0` is `false`), skips scheduling another animation frame, and invokes `onMotionFinish()` while the single exiting item stays visible (`true`).
+2. **Negative `itemDelay` shrinks `getStaggerTotalDuration` below `itemDuration` (`NegativeDelayReducesTotalDurationBelowItemDuration`):** For `itemCount >= 2`, `itemDelay < 0`, and `itemDuration > 0`, `itemDelay * (itemCount - 1)` is negative, so `max(0, itemDelay * (itemCount - 1) + itemDuration) < itemDuration` (and can hit `0`). Because `staggerItemsVisibilityAtTime` treats `itemDelay <= 0` as immediate simultaneous start, the true total animation duration for simultaneous items is `max(0, itemDuration)`.
+3. **Negative `elapsed` leaves `completedSteps` unclamped below `0`:** For `itemDelay > 0` and `elapsed < -itemDelay`, `Math.floor(elapsed / itemDelay) + 1 < 0`. Visibility flags still match `completedSteps = 0` (`idx < completedSteps` is false for all `idx >= 0`, and `idx >= itemCount - completedSteps` is false for all `idx < itemCount`), so this does not corrupt `itemsVisibility`, though clamping `completedSteps` to `[0, itemCount]` would make the internal invariant cleaner.
+
+## Outside the proof boundary
+
+- **IEEE 754 binary64 rounding and non-finite inputs:** Dafny's `real` is exact mathematical real arithmetic (`NaN`, `Infinity`, `-0`, and binary64 division rounding near integer boundaries are outside the model).
+- **React hook lifecycle and `requestAnimationFrame` scheduling:** `useStaggerItemsVisibility.tsx` effect timing and DOM/WAAPI execution are outside the Dafny model.
