@@ -1,0 +1,144 @@
+{
+  "root": ".",
+  "source": "childMappingKernels.ts",
+  "regenScript": "pnpm --filter @penner/storybook exec lsc regen --backend=dafny --time-limit=20 --extra-flags=--cores=2 childMappingKernels.ts",
+  "domain": "structural",
+  "verifiedCount": 89,
+  "functions": {
+    "hasKeyFrom": {
+      "parameters": [],
+      "requires": ["(0 <= idx)", "(idx <= |entries|)"],
+      "ensures": []
+    },
+    "hasKey": {
+      "parameters": [],
+      "ensures": []
+    },
+    "insertBeforeKeyFrom": {
+      "parameters": [],
+      "requires": ["(0 <= idx)", "(idx <= |rows|)"],
+      "ensures": []
+    },
+    "mergeChildMappingsFrom": {
+      "parameters": [],
+      "requires": ["(0 <= idx)", "(idx <= |prev|)"],
+      "ensures": []
+    },
+    "mergeChildMappingsKernel": {
+      "parameters": [],
+      "ensures": []
+    },
+    "classifyNextChild": {
+      "parameters": [],
+      "ensures": []
+    },
+    "getNextChildMappingKernel": {
+      "parameters": [],
+      "ensures": []
+    },
+    "removeKeyFrom": {
+      "parameters": [],
+      "requires": ["(0 <= idx)", "(idx <= |entries|)"],
+      "ensures": []
+    },
+    "removeKeyKernel": {
+      "parameters": [],
+      "ensures": []
+    }
+  },
+  "generatedHelpers": ["NormalizeSliceIndex", "SafeSlice"],
+  "specFunctions": ["Keys", "KeySet", "DistinctKeys", "FindKey", "LookupRow", "ProjectKeys", "CanonicalRow"],
+  "proofLemmas": [
+    "KeySetSingleton",
+    "KeySetConcat",
+    "ProjectKeysConcat",
+    "ProjectKeysAll",
+    "ProjectKeysNone",
+    "FindKeyUnique",
+    "HasKeyFromEquiv",
+    "HasKeyEquiv",
+    "InsertBeforeKeyProperties",
+    "AppendFreshEntryProperties",
+    "MergeFromInsertStep",
+    "MergeFromAllInNext",
+    "LastElementsEqual",
+    "PopLastPreservesOrderAssumptions",
+    "ProjectKeysOrderPreservesPositions",
+    "RemoveKeyFromSpec",
+    "ProjectKeysSameRestriction",
+    "NextMappingSameKeysAndPositions",
+    "NextMappingSelfIdempotent",
+    "NextMappingFixedPointWhenAligned",
+    "ProjectKeysEqWhenProjectedRowsAgree"
+  ],
+  "laws": [
+    "InsertBeforeKeySliceSpec",
+    "MergeFromInvariant",
+    "MergeKeySetUnionAndDistinct",
+    "MergeNextOrderPreserved",
+    "MergeAnchoredRunPlacement",
+    "MergeTrailingSuffixPlacement",
+    "MergeDisjointAndEmpty",
+    "MergeValuePrecedence",
+    "MergeIdempotence",
+    "NextMappingPreservesMergeKeyOrder",
+    "NextMappingSharedRowVerbatim",
+    "NextMappingEnteringRowFlags",
+    "NextMappingExitingRowFlags",
+    "NextMappingIdempotenceAndStabilization",
+    "ReentryBeforeAndAfterPruning"
+  ],
+  "witnesses": {
+    "InsertBeforeKeySliceSpec": "WitnessInsertBeforeKeySliceSpec",
+    "MergeFromInvariant": "WitnessMergeFromInvariant",
+    "MergeKeySetUnionAndDistinct": "WitnessMergeKeySetUnionAndDistinct",
+    "MergeNextOrderPreserved": "WitnessMergeNextOrderPreserved",
+    "MergeAnchoredRunPlacement": "WitnessMergeAnchoredRunPlacement",
+    "MergeTrailingSuffixPlacement": "WitnessMergeTrailingSuffixPlacement",
+    "MergeDisjointAndEmpty": "WitnessMergeDisjointAndEmpty",
+    "MergeValuePrecedence": "WitnessMergeValuePrecedence",
+    "MergeIdempotence": "WitnessMergeIdempotence",
+    "NextMappingPreservesMergeKeyOrder": "WitnessNextMappingPreservesMergeKeyOrder",
+    "NextMappingSharedRowVerbatim": "WitnessNextMappingSharedRowVerbatim",
+    "NextMappingEnteringRowFlags": "WitnessNextMappingEnteringRowFlags",
+    "NextMappingExitingRowFlags": "WitnessNextMappingExitingRowFlags",
+    "NextMappingIdempotenceAndStabilization": "WitnessNextMappingIdempotenceAndStabilization",
+    "ReentryBeforeAndAfterPruning": "WitnessReentryBeforeAndAfterPruning"
+  },
+  "defects": [
+    {
+      "name": "inserting anchored prev-only run after its anchor instead of before it",
+      "before": "if (rows[idx].key === anchorKey) {\n    return [entry].concat(rows.slice(idx));\n  }",
+      "after": "if (rows[idx].key === anchorKey) {\n    return [rows[idx], entry].concat(rows.slice(idx + 1));\n  }",
+      "expectFailing": ["InsertBeforeKeySliceSpec"]
+    },
+    {
+      "name": "dropping the unanchored trailing prev-only suffix instead of appending it",
+      "before": "if (idx + 1 >= prev.length) {\n    return rest.concat([entry]);\n  }",
+      "after": "if (idx + 1 >= prev.length) {\n    return rest;\n  }",
+      "expectFailing": ["MergeFromInvariant"]
+    },
+    {
+      "name": "choosing prev entry over next entry on shared keys",
+      "before": "if (hasKey(next, entry.key)) {\n    return rest;\n  }",
+      "after": "if (hasKey(next, entry.key)) {\n    return rest.map(row => (row.key === entry.key ? entry : row));\n  }",
+      "expectFailing": ["MergeFromInvariant"]
+    },
+    {
+      "name": "treating retained shared keys as newly entering with appear=true",
+      "before": "if (inPrev) {\n      return entry;\n    }",
+      "after": "if (false && inPrev) {\n      return entry;\n    }",
+      "expectFailing": ["NextMappingSharedRowVerbatim"]
+    },
+    {
+      "name": "leaving exiting prev-only keys visible instead of setting visible=false",
+      "before": "visible: false,",
+      "after": "visible: entry.visible,",
+      "expectFailing": ["NextMappingExitingRowFlags"]
+    }
+  ],
+  "refactor": {
+    "before": "const inPrev = hasKey(prev, entry.key);\n  const inNext = hasKey(next, entry.key);",
+    "after": "const inNext = hasKey(next, entry.key);\n  const inPrev = hasKey(prev, entry.key);"
+  }
+}
