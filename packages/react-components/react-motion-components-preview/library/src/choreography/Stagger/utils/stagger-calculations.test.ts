@@ -37,10 +37,19 @@ describe('Stagger Calculations', () => {
       expect(getStaggerTotalDuration({ itemCount: 1, itemDelay: Number.NaN, itemDuration: 200 })).toBe(200);
     });
 
-    it('truncates fractional itemCount and guards NaN so duration is never negative', () => {
+    it('normalizes non-finite itemDelay and itemDuration to 0 for multi-item sequences', () => {
+      expect(getStaggerTotalDuration({ itemCount: 3, itemDelay: Number.NaN, itemDuration: 200 })).toBe(200);
+      expect(getStaggerTotalDuration({ itemCount: 3, itemDelay: Infinity, itemDuration: 200 })).toBe(200);
+      expect(getStaggerTotalDuration({ itemCount: 3, itemDelay: 100, itemDuration: Number.NaN })).toBe(200);
+      expect(getStaggerTotalDuration({ itemCount: 3, itemDelay: 100, itemDuration: Infinity })).toBe(200);
+      expect(getStaggerTotalDuration({ itemCount: 1, itemDelay: 100, itemDuration: Number.NaN })).toBe(0);
+    });
+
+    it('truncates fractional itemCount and guards NaN or Infinity so duration is never negative', () => {
       expect(getStaggerTotalDuration({ itemCount: 0.5, itemDelay: 100, itemDuration: 0 })).toBe(0);
       expect(getStaggerTotalDuration({ itemCount: 1.5, itemDelay: 100, itemDuration: 200 })).toBe(200);
       expect(getStaggerTotalDuration({ itemCount: Number.NaN, itemDelay: 100, itemDuration: 200 })).toBe(0);
+      expect(getStaggerTotalDuration({ itemCount: Infinity, itemDelay: 100, itemDuration: 200 })).toBe(0);
     });
   });
 
@@ -306,6 +315,80 @@ describe('Stagger Calculations', () => {
           direction: 'enter',
         }),
       ).toEqual({ itemsVisibility: [], totalDuration: 0 });
+
+      expect(
+        staggerItemsVisibilityAtTime({
+          itemCount: Infinity,
+          elapsed: 0,
+          itemDelay: 100,
+          itemDuration: 200,
+          direction: 'enter',
+        }),
+      ).toEqual({ itemsVisibility: [], totalDuration: 0 });
+    });
+
+    it('does not flicker a single item when itemDelay is NaN', () => {
+      expect(
+        staggerItemsVisibilityAtTime({
+          itemCount: 1,
+          elapsed: 0,
+          itemDelay: Number.NaN,
+          itemDuration: 200,
+          direction: 'enter',
+        }),
+      ).toEqual({ itemsVisibility: [true], totalDuration: 200 });
+
+      expect(
+        staggerItemsVisibilityAtTime({
+          itemCount: 1,
+          elapsed: 50,
+          itemDelay: Number.NaN,
+          itemDuration: 200,
+          direction: 'enter',
+        }),
+      ).toEqual({ itemsVisibility: [true], totalDuration: 200 });
+
+      expect(
+        staggerItemsVisibilityAtTime({
+          itemCount: 1,
+          elapsed: 200,
+          itemDelay: Number.NaN,
+          itemDuration: 200,
+          direction: 'enter',
+        }),
+      ).toEqual({ itemsVisibility: [true], totalDuration: 200 });
+    });
+
+    it('handles non-finite itemDelay, itemDuration, and elapsed without NaN totalDuration or stuck visibility', () => {
+      expect(
+        staggerItemsVisibilityAtTime({
+          itemCount: 3,
+          elapsed: 0,
+          itemDelay: Number.NaN,
+          itemDuration: 200,
+          direction: 'enter',
+        }),
+      ).toEqual({ itemsVisibility: [true, true, true], totalDuration: 200 });
+
+      expect(
+        staggerItemsVisibilityAtTime({
+          itemCount: 3,
+          elapsed: 200,
+          itemDelay: 100,
+          itemDuration: Number.NaN,
+          direction: 'enter',
+        }),
+      ).toEqual({ itemsVisibility: [true, true, true], totalDuration: 200 });
+
+      expect(
+        staggerItemsVisibilityAtTime({
+          itemCount: 3,
+          elapsed: Number.NaN,
+          itemDelay: 100,
+          itemDuration: 200,
+          direction: 'enter',
+        }),
+      ).toEqual({ itemsVisibility: [true, false, false], totalDuration: 400 });
     });
   });
 });
