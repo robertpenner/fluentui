@@ -27,9 +27,18 @@ type PlainRecord = Record<string, MotionParam | undefined>;
 function createCodec(keys: readonly string[], initialValues: readonly MotionParam[] = []) {
   const valueToId = new Map<MotionParam, number>();
   const idToValue: MotionParam[] = [];
+  let negZeroId: number | undefined;
 
-  // Intern `0` at id 0 so `val(0)` matches the Dafny witness directly.
+  // Intern `+0` at id 0 so `val(0)` matches the Dafny witness directly, while keeping `-0` distinct via `Object.is`.
   const intern = (value: MotionParam): number => {
+    if (Object.is(value, -0)) {
+      if (negZeroId !== undefined) {
+        return negZeroId;
+      }
+      negZeroId = idToValue.length;
+      idToValue.push(-0);
+      return negZeroId;
+    }
     const existing = valueToId.get(value);
     if (existing !== undefined) {
       return existing;
@@ -73,13 +82,30 @@ function createCodec(keys: readonly string[], initialValues: readonly MotionPara
 }
 
 /**
- * Asserts identical own-key presence and exact values (distinguishing absent keys from own `undefined`).
+ * Asserts identical own-key presence and exact `Object.is` values on a projected key subset
+ * (used when component shells add unrelated keys such as `element`).
  */
 function expectOwnEntriesEqual(actual: PlainRecord, expected: PlainRecord, keys: readonly string[]) {
   for (const key of keys) {
     const actualHas = Object.prototype.hasOwnProperty.call(actual, key);
     const expectedHas = Object.prototype.hasOwnProperty.call(expected, key);
-    expect([key, actualHas, actual[key]]).toEqual([key, expectedHas, expected[key]]);
+    expect([key, actualHas]).toEqual([key, expectedHas]);
+    if (actualHas && expectedHas) {
+      expect(Object.is(actual[key], expected[key])).toBe(true);
+    }
+  }
+}
+
+/**
+ * Asserts that `actual` and `expected` have the exact same full set of own enumerable keys
+ * and `Object.is`-equal values (catching unexpected extra own keys from direct helpers).
+ */
+function expectAllOwnEntriesEqual(actual: Record<PropertyKey, unknown>, expected: PlainRecord) {
+  const actualKeys = Object.keys(actual).sort();
+  const expectedKeys = Object.keys(expected).sort();
+  expect(actualKeys).toEqual(expectedKeys);
+  for (const key of expectedKeys) {
+    expect(Object.is(actual[key], expected[key])).toBe(true);
   }
 }
 
@@ -109,14 +135,15 @@ describe('presenceParamsKernels formal correspondence', () => {
     const sampleParams: PlainRecord[] = [
       {},
       { duration: 0, delay: 0, easing: '' },
+      { duration: -0, delay: -0 },
       { duration: 250, exitDuration: undefined, easing: 'ease-in', exitEasing: undefined, delay: 0 },
       { duration: 250, exitDuration: 0, easing: 'ease-in', exitEasing: 'linear', delay: 50, exitDelay: 0 },
       { duration: undefined, exitDuration: undefined, opacity: 0, fromX: '12px' },
       { exitDuration: 120, exitEasing: 'ease-out', exitDelay: 15, opacity: 1 },
     ];
 
-    it('matches applyOutTimingDefaults for optIn=true and identity for optIn=false (including 0, "", own undefined)', () => {
-      const codec = createCodec(timingKeys, ['', 'ease-in', 'ease-out', 'linear', '12px', 1, 15, 50, 120, 250]);
+    it('matches applyOutTimingDefaults for optIn=true and identity for optIn=false (including 0, -0, "", own undefined)', () => {
+      const codec = createCodec(timingKeys, ['', 'ease-in', 'ease-out', 'linear', '12px', -0, 1, 15, 50, 120, 250]);
 
       for (const params of sampleParams) {
         const snapshot = { ...params };
@@ -124,13 +151,17 @@ describe('presenceParamsKernels formal correspondence', () => {
 
         const optInKernel = codec.decode(normalizeOutTiming(encoded, slots, true));
         const optInProd = applyOutTimingDefaults(params);
-        expectOwnEntriesEqual(optInProd, optInKernel, timingKeys);
+        expectAllOwnEntriesEqual(optInProd, optInKernel);
         // Caller object must not be mutated.
-        expectOwnEntriesEqual(params, snapshot, timingKeys);
+        expectAllOwnEntriesEqual(params, snapshot);
 
         const legacyKernel = codec.decode(normalizeOutTiming(encoded, slots, false));
-        expectOwnEntriesEqual(params, legacyKernel, timingKeys);
+        expectAllOwnEntriesEqual(params, legacyKernel);
       }
+
+      // Inherited prototype properties are ignored by applyOutTimingDefaults (matching absent cells).
+      const inheritedTiming = Object.create({ duration: 999 }) as PlainRecord;
+      expectAllOwnEntriesEqual(applyOutTimingDefaults(inheritedTiming), {});
     });
 
     it('matches nested createPresenceComponentVariant + .Out for opt-in (including poseProps: []) and legacy components', () => {
@@ -276,10 +307,14 @@ describe('presenceParamsKernels formal correspondence', () => {
         const snapshot = { ...params };
         const prod = applyCoupledPoseNeutrals(params, prodGroups);
         const kernel = codec.decode(applyCoupledPoseNeutralsKernel(codec.encode(params), kernelGroups));
-        expectOwnEntriesEqual(prod, kernel, poseKeys);
+        expectAllOwnEntriesEqual(prod, kernel);
         // Caller object must not be mutated.
-        expectOwnEntriesEqual(params, snapshot, poseKeys);
+        expectAllOwnEntriesEqual(params, snapshot);
       }
+
+      // Inherited prototype properties do not activate coupled groups (matching absent cells).
+      const inheritedPose = Object.create({ fromX: '10px' }) as PlainRecord;
+      expectAllOwnEntriesEqual(applyCoupledPoseNeutrals(inheritedPose, prodGroups), {});
     });
 
     it('matches runtime-neutral-before-variant-merge precedence in createPresenceComponentVariant', () => {
@@ -322,7 +357,13 @@ describe('presenceParamsKernels formal correspondence', () => {
         ],
       ];
 
-      const runtimeCases: PoseParams[] = [{ fromX: '12px' }, { fromScaleX: 0 }, { duration: 0 }];
+      const runtimeCases: PoseParams[] = [
+        { fromX: '12px' },
+        { fromScaleX: 0 },
+        { duration: 0 },
+        // Explicit own `undefined` on an unauthored endpoint masks the variant default (unlike an absent key).
+        { fromX: undefined },
+      ];
 
       for (const runtime of runtimeCases) {
         let received: Record<string, unknown> | undefined;

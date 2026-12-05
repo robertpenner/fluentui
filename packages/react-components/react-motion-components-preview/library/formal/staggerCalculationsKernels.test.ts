@@ -89,4 +89,41 @@ describe('staggerCalculationsKernels formal correspondence', () => {
     expect(negDelayDuration).toBeLessThan(200);
     expect(negDelayDuration).toBe(getStaggerTotalDurationKernel(3, -50, 200));
   });
+
+  it('documents exact-real and integer-count proof boundaries in IEEE-754 binary64 JavaScript', () => {
+    // 1. Binary64 rounding at elapsed === totalDuration:
+    // Exact-real `CompletionAtTotalDuration` proves all items are visible at `elapsed >= totalDuration`.
+    // In binary64, `0.7 * 3 = 2.0999999999999996`, and `2.0999999999999996 / 0.7 = 2.9999999999999996`,
+    // so `Math.floor(elapsed / itemDelay) + 1 = 3` and the final item remains false.
+    const total = getStaggerTotalDuration({ itemCount: 4, itemDelay: 0.7, itemDuration: 0 });
+    expect(total).toBe(0.7 * 3);
+    const atTotal = staggerItemsVisibilityAtTime({
+      itemCount: 4,
+      elapsed: total,
+      itemDelay: 0.7,
+      itemDuration: 0,
+      direction: 'enter',
+    });
+    expect(atTotal.itemsVisibility).toEqual([true, true, true, false]);
+
+    // 2. Binary64 underflow on tiny negative itemDelay:
+    // Exact-real `NegativeDelayReducesTotalDurationBelowItemDuration` proves `totalDuration < itemDuration`,
+    // but `-2^-55` rounds away when added to `1` in binary64.
+    const tinyNegativeDelay = -Math.pow(2, -55);
+    expect(getStaggerTotalDuration({ itemCount: 2, itemDelay: tinyNegativeDelay, itemDuration: 1 })).toBe(1);
+
+    // 3. Fractional itemCount outside the Dafny `int` domain:
+    // Production `Array.from({ length: 1.5 })` truncates to length 1, whereas the recursive kernel
+    // expects an integer `itemCount` and recurses for idx = 0, 1 (length 2).
+    expect(
+      staggerItemsVisibilityAtTime({
+        itemCount: 1.5,
+        elapsed: 0,
+        itemDelay: 100,
+        itemDuration: 200,
+        direction: 'enter',
+      }).itemsVisibility,
+    ).toHaveLength(1);
+    expect(staggerItemsVisibilityAtTimeKernel(1.5, 0, 100, 200, false, false).itemsVisibility).toHaveLength(2);
+  });
 });

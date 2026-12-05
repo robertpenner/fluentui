@@ -1,9 +1,9 @@
 {
   "root": ".",
   "source": "presenceParamsKernels.ts",
-  "regenScript": "pnpm --filter @penner/storybook exec lsc regen --backend=dafny --time-limit=15 --extra-flags=--cores=2 presenceParamsKernels.ts",
+  "regenScript": "cd packages/react-components/react-motion/library/formal && lsc regen --backend=dafny --time-limit=15 --extra-flags=--cores=2 presenceParamsKernels.ts",
   "domain": "structural",
-  "verifiedCount": 92,
+  "verifiedCount": 94,
   "functions": {
     "mergeCell": {
       "parameters": [],
@@ -42,7 +42,13 @@
         "(slots.exitDurationIdx != slots.exitDelayIdx)",
         "(slots.exitEasingIdx != slots.exitDelayIdx)",
         "(slots.exitDurationIdx != slots.durationIdx)",
+        "(slots.exitDurationIdx != slots.easingIdx)",
+        "(slots.exitDurationIdx != slots.delayIdx)",
+        "(slots.exitEasingIdx != slots.durationIdx)",
         "(slots.exitEasingIdx != slots.easingIdx)",
+        "(slots.exitEasingIdx != slots.delayIdx)",
+        "(slots.exitDelayIdx != slots.durationIdx)",
+        "(slots.exitDelayIdx != slots.easingIdx)",
         "(slots.exitDelayIdx != slots.delayIdx)"
       ],
       "ensures": ["(|normalizeOutTiming(params, slots, optIn)| == |params|)"]
@@ -79,7 +85,14 @@
     }
   },
   "generatedHelpers": ["CallbackIndices", "NormalizeSliceIndex", "SafeSlice"],
-  "specFunctions": ["ValidTimingSlots", "ValidCoupledGroups", "KeyInGroupEndpoint", "KeyInGroup", "KeyInAnyGroup"],
+  "specFunctions": [
+    "ValidTimingSlots",
+    "ValidCoupledGroups",
+    "KeyInGroupEndpoint",
+    "KeyInGroup",
+    "KeyInAnyGroup",
+    "GroupEndpointHasVal"
+  ],
   "proofLemmas": [
     "FillAxisUnmappedUnchanged",
     "FillAxisUniqueMatch",
@@ -93,6 +106,7 @@
     "GroupsFromExactCell"
   ],
   "laws": [
+    "GroupEndpointActiveSpec",
     "FillAxisPreservesVal",
     "GroupExactCell",
     "CoupledGroupsLength",
@@ -158,6 +172,12 @@
       "before": "if (!isGroupEndpointActive(params, group, ep)) {\n    return params.map(cell => cell);\n  }",
       "after": "if (false && !isGroupEndpointActive(params, group, ep)) {\n    return params.map(cell => cell);\n  }",
       "expectFailing": ["GroupExactCell"]
+    },
+    {
+      "name": "coupled neutral fill never activates any endpoint (isGroupEndpointActive returns false)",
+      "before": "return group.some(axis => {\n    const key = endpointKey(axis, ep);\n    return key >= 0 && key < params.length && params[key].kind === 'val';\n  });",
+      "after": "return false;",
+      "expectFailing": ["GroupEndpointActiveSpec"]
     }
   ],
   "refactor": {

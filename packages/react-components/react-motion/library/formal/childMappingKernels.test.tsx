@@ -76,6 +76,9 @@ function decodeEntries(universe: EncodedUniverse, entries: readonly ChildEntry[]
     if (key === undefined || element === undefined) {
       throw new Error(`Uninterned entry key=${entry.key} elementId=${entry.elementId}`);
     }
+    if (Object.prototype.hasOwnProperty.call(result, key)) {
+      throw new Error(`Duplicate key in kernel sequence: ${key}`);
+    }
     result[key] = {
       element,
       appear: entry.appear,
@@ -84,6 +87,16 @@ function decodeEntries(universe: EncodedUniverse, entries: readonly ChildEntry[]
     };
   }
   return result;
+}
+
+function expectMappingMatchesKernel(
+  universe: EncodedUniverse,
+  prod: PresenceGroupChildMapping,
+  kernelEntries: readonly ChildEntry[],
+): void {
+  // Compare ordered encoded sequences directly first so duplicate keys or ordering mismatches cannot be masked.
+  expect(encodeMapping(universe, prod)).toEqual(kernelEntries);
+  expectMappingsIdentical(prod, decodeEntries(universe, kernelEntries));
 }
 
 function makeMapping(rows: readonly RowSpec[]): PresenceGroupChildMapping {
@@ -154,14 +167,35 @@ describe('childMappingKernels differential correspondence', () => {
         const nextEntries = encodeMapping(universe, next);
 
         const prodMerged = mergeChildMappings(prev, next);
-        const kernelMerged = decodeEntries(universe, mergeChildMappingsKernel(prevEntries, nextEntries));
-        expectMappingsIdentical(prodMerged, kernelMerged);
+        const kernelMergedEntries = mergeChildMappingsKernel(prevEntries, nextEntries);
+        expectMappingMatchesKernel(universe, prodMerged, kernelMergedEntries);
 
         const prodNext = getNextChildMapping(prev, next);
-        const kernelNext = decodeEntries(universe, getNextChildMappingKernel(prevEntries, nextEntries));
-        expectMappingsIdentical(prodNext, kernelNext);
+        const kernelNextEntries = getNextChildMappingKernel(prevEntries, nextEntries);
+        expectMappingMatchesKernel(universe, prodNext, kernelNextEntries);
       }
     }
+  });
+
+  it('matches production getNextChildMapping on non-canonical next rows (visible=false or appear=true)', () => {
+    const prev = makeMapping([
+      { key: '.$a', elementId: 1, appear: true, visible: false, unmountOnExit: true },
+      { key: '.$b', elementId: 2, appear: false, visible: true, unmountOnExit: false },
+    ]);
+    const next = makeMapping([
+      // Shared key with non-canonical flags must be preserved verbatim from `next`.
+      { key: '.$a', elementId: 11, appear: true, visible: false, unmountOnExit: false },
+      // Entering key with non-canonical flags must still be overridden to appear=true, visible=true.
+      { key: '.$c', elementId: 13, appear: false, visible: false, unmountOnExit: true },
+    ]);
+
+    const universe = createUniverse();
+    const prodNext = getNextChildMapping(prev, next);
+    const kernelNext = getNextChildMappingKernel(encodeMapping(universe, prev), encodeMapping(universe, next));
+    expectMappingMatchesKernel(universe, prodNext, kernelNext);
+    expect(prodNext['.$a']).toMatchObject({ appear: true, visible: false, unmountOnExit: false });
+    expect(prodNext['.$b']).toMatchObject({ appear: false, visible: false, unmountOnExit: false });
+    expect(prodNext['.$c']).toMatchObject({ appear: true, visible: true, unmountOnExit: true });
   });
 
   it('matches production ordering on reordered anchors and trailing unanchored suffixes', () => {
@@ -267,14 +301,18 @@ describe('proof boundary and PresenceGroup shell findings', () => {
     expect(() => mergeChildMappings({}, { toString: row })).toThrow(TypeError);
   });
 
-  it('documents that raw mergeChildMappings reorders unprefixed array-index keys by ascending integer order', () => {
-    const prev = makeMapping([
-      { key: '2', elementId: 2, appear: false, visible: true, unmountOnExit: true },
-      { key: '1', elementId: 1, appear: false, visible: true, unmountOnExit: true },
-    ]);
+  it('documents that raw mergeChildMappings reorders unprefixed array-index keys by ascending integer order (diverging from sequence kernel)', () => {
+    const prev = makeMapping([{ key: '1', elementId: 1, appear: false, visible: true, unmountOnExit: true }]);
+    const next = makeMapping([{ key: '2', elementId: 2, appear: false, visible: true, unmountOnExit: true }]);
 
-    // JS ordinary object property enumeration orders integer indices ('1', '2') numerically.
-    expect(Object.keys(mergeChildMappings(prev, {}))).toEqual(['1', '2']);
+    const universe = createUniverse();
+    const kernelMerged = mergeChildMappingsKernel(encodeMapping(universe, prev), encodeMapping(universe, next));
+    const kernelKeyOrder = kernelMerged.map(entry => universe.intToKey.get(entry.key));
+
+    // Sequence model concatenates disjoint next + prev -> ['2', '1'], while JS ordinary object
+    // enumeration orders integer indices ('1', '2') numerically -> ['1', '2'].
+    expect(kernelKeyOrder).toEqual(['2', '1']);
+    expect(Object.keys(mergeChildMappings(prev, next))).toEqual(['1', '2']);
   });
 
   it('documents the PresenceGroup stale handleExit callback race across remove -> re-add -> remove', () => {

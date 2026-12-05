@@ -102,7 +102,13 @@ export function normalizeOutTiming(params: readonly ParamCell[], slots: TimingSl
   //@ requires slots.exitDurationIdx !== slots.exitDelayIdx
   //@ requires slots.exitEasingIdx !== slots.exitDelayIdx
   //@ requires slots.exitDurationIdx !== slots.durationIdx
+  //@ requires slots.exitDurationIdx !== slots.easingIdx
+  //@ requires slots.exitDurationIdx !== slots.delayIdx
+  //@ requires slots.exitEasingIdx !== slots.durationIdx
   //@ requires slots.exitEasingIdx !== slots.easingIdx
+  //@ requires slots.exitEasingIdx !== slots.delayIdx
+  //@ requires slots.exitDelayIdx !== slots.durationIdx
+  //@ requires slots.exitDelayIdx !== slots.easingIdx
   //@ requires slots.exitDelayIdx !== slots.delayIdx
   //@ ensures \result.length === params.length
   return params.map((cell, idx) => {

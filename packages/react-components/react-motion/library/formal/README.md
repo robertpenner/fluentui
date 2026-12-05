@@ -21,7 +21,7 @@ node scripts/lemmascript-verifier.mjs \
   --mutations
 ```
 
-To regenerate a Dafny model after editing its kernel `.ts` file:
+To regenerate a Dafny model after editing its kernel `.ts` file (matching `regenScript` in each manifest, using Penner's pinned `lsc`):
 
 ```bash
 cd /workspaces/fluentui/packages/react-components/react-motion/library/formal && \
@@ -45,17 +45,17 @@ yarn nx run react-motion:test --testPathPatterns="presenceParamsKernels.test.tsx
 
 `src/factories/presenceParams.ts` operates on generic `Params extends Record<PropertyKey, unknown>` objects using `{ ...params }`, template-literal keys (`` `exit${suffix}` ``), and `String.prototype.toLowerCase()`, which are outside LemmaScript 0.6.18's TypeScript fragment (`.toLowerCase()` and generic `Record<PropertyKey, unknown>` spread/indexing fail extraction).
 
-`presenceParamsKernels.ts` models the exact same operations over a canonical key universe using a three-state cell (`absent | undef | val(id)`) that distinguishes omitted keys, explicit own `undefined` properties, and defined values (including `0`, `false`, and `""`):
+`presenceParamsKernels.ts` models the exact same operations over a canonical string-key universe using a three-state cell (`absent | undef | val(id)`) that distinguishes omitted keys, explicit own enumerable `undefined` properties, and defined own enumerable values (including `0`, `-0`, `false`, and `""`):
 
-- `mergeCell`, `mergeParamObjects`, `mergeVariantStack`: JS object-spread precedence (`{ ...variantParams, ...runtimeParams }`) over arbitrary variant-nesting depth.
+- `mergeCell`, `mergeParamObjects`, `mergeVariantStack`: JS object-spread precedence (`{ ...variantParams, ...runtimeParams }`) over enumerable own string keys and arbitrary variant-nesting depth.
 - `normalizeTimingCell`, `normalizeOutTiming`: the `.Out` opt-in timing gate (`options?.poseProps !== undefined`) and `applyOutTimingDefaults`.
 - `applyCoupledPoseNeutralsKernel`: sequential group-by-group, endpoint-by-endpoint (`from`, `in`, `to`) neutral fill over arbitrary group and axis counts.
 
-`presenceParamsKernels.test.tsx` checks exact own-key presence and value correspondence between these verified kernels and the production implementations (`applyOutTimingDefaults`, `applyCoupledPoseNeutrals`, `createPresenceComponent`, and `createPresenceComponentVariant`).
+`presenceParamsKernels.test.tsx` checks exact own-key presence and `Object.is` value correspondence between these verified kernels and the production implementations (`applyOutTimingDefaults`, `applyCoupledPoseNeutrals`, `createPresenceComponent`, and `createPresenceComponentVariant`).
 
 ### Proven laws
 
-All proofs verify with zero `assume`, `havoc`, `import`, or `{:axiom}` escapes, and every law with preconditions has a parameterless non-vacuity witness lemma.
+All 94 obligations verify with zero `assume`, `havoc`, `import`, or `{:axiom}` escapes, and every law with preconditions has a parameterless non-vacuity witness lemma.
 
 - **Timing normalization and variant composition (`normalizeOutTiming`, `mergeParamObjects`, `mergeVariantStack`):**
   - `LegacyTimingIdentity`: `optIn === false` returns `params` unchanged.
@@ -65,28 +65,31 @@ All proofs verify with zero `assume`, `havoc`, `import`, or `{:axiom}` escapes, 
   - `TimingUnrelatedParamsPreserved`: non-`exit*` slots are never modified.
   - `TimingNormalizationIdempotent`: `N(N(p, b), b) == N(p, b)`.
 - **Coupled-pose neutral fill (`applyCoupledPoseNeutralsKernel`):**
+  - `GroupEndpointActiveSpec`: executable `isGroupEndpointActive` matches the independent existential specification `GroupEndpointHasVal`.
   - `CoupledExplicitValuePreservation` and `FillAxisPreservesVal`: defined inputs are never overwritten.
   - `CoupledUnmappedKeyPreservation`: keys outside all coupled groups are never modified.
-  - `CoupledExactBehavior` and `GroupExactCell`: under `ValidCoupledGroups`, active endpoints fill omitted sibling axes that declare a defined `neutral`, inactive endpoints remain unchanged, axes without a defined `neutral` remain unchanged, and endpoint active status is invariant across the pass.
+  - `CoupledExactBehavior` and `GroupExactCell`: under `ValidCoupledGroups`, active endpoints (per independent `GroupEndpointHasVal`) fill omitted sibling axes that declare a defined `neutral`, inactive endpoints remain unchanged, axes without a defined `neutral` remain unchanged, and endpoint active status is invariant across the pass.
   - `CoupledGroupIsolation`: non-interference across distinct coupled groups.
   - `CoupledEndpointIsolation`: non-interference across distinct endpoints (`from`, `in`, `to`).
   - `CoupledNeutralFillIdempotent`: a second pass produces no further changes.
-  - `CoupledVariantPrecedence`: running neutral fill on runtime params before variant merge fills omitted sibling axes of an active endpoint with `neutral` ahead of variant defaults while preserving variant defaults on unauthored endpoints.
+  - `CoupledVariantPrecedence`: running neutral fill on runtime params before variant merge fills omitted sibling axes of an active endpoint with `neutral` ahead of variant defaults, preserves variant defaults on unauthored endpoints where `runtimeParams[k]` is `absent`, and lets an explicit own `undefined` (`runtimeParams[k].undef?`) on an unauthored endpoint mask the variant default (matching JS object spread).
 
 ### Confirmed-rejected defect witnesses
 
-`presenceParamsKernels.manifest.json` verifies that mutating the kernel to introduce any of these five defects causes proof verification to fail on the named law:
+`presenceParamsKernels.manifest.json` verifies that mutating the kernel to introduce any of these six defects causes proof verification to fail on the named law(s):
 
 1. Pre-fix ungated timing copy (ignoring `optIn === false`) -> fails `LegacyTimingIdentity`.
 2. Overwriting an explicit `exit*` value during opt-in copy -> fails `OptInTimingPrecedence`.
 3. Treating `0` as falsy/undefined during opt-in copy -> fails `OptInTimingPrecedence`.
 4. Overwriting an explicit axis value during coupled neutral fill -> fails `FillAxisPreservesVal`.
 5. Running coupled neutral fill on an inactive endpoint -> fails `GroupExactCell`.
+6. Disabling endpoint activation (`isGroupEndpointActive` returns `false`) -> fails `GroupEndpointActiveSpec`.
 
 ### Explicit preconditions and out-of-scope boundaries
 
 - **Disjoint pose keys:** `ValidCoupledGroups` assumes mapped pose keys are pairwise distinct across coupled groups, axes, and endpoint roles (`from`, `in`, `to`).
-- **Own data keys:** correspondence assumes ordinary own data properties with no `Object.prototype` property-name collisions (e.g., mapping `from: 'toString'` on `{}` would see `Object.prototype.toString` in production `next[k] !== undefined`).
+- **Own enumerable properties and prototype isolation:** `applyOutTimingDefaults` and `applyCoupledPoseNeutrals` check `Object.prototype.hasOwnProperty.call` before reading a slot, so inherited `Object.prototype` properties do not activate timing copies or coupled groups (verified by differential tests). The kernel models finite own enumerable string keys; non-enumerable properties, getters with side effects, and symbol keys are outside the model.
+- **Directional pose-key stripping:** `createPresenceComponent` strips omitted directional pose keys (`omitMotionParams`) from caller params on `.In`/`.Out` before `applyOutTimingDefaults` and variant merging; this shell filtering step is tested in `createPresenceComponent.test.tsx` and sits outside the pure parameter-normalization kernel.
 - **Outside the proof boundary:** TypeScript conditional/distributive union soundness (checked by the 8-shape `Sound` corpus in `src/factories/createPresenceComponent.test.tsx`), React hook lifecycle and effect timing, and Web Animations API DOM side effects.
 
 ## 2. `PresenceGroup` child mapping kernels (`childMappingKernels.ts`)
@@ -121,8 +124,8 @@ All 89 obligations verify with zero `assume`, `havoc`, `import`, or `{:axiom}` e
   - `NextMappingSharedRowVerbatim`: shared keys take `next[k]` verbatim regardless of `prev[k]`'s visibility/appear flags.
   - `NextMappingEnteringRowFlags`: entering (`next`-only) keys force `appear: true, visible: true` while preserving `elementId` and `unmountOnExit`.
   - `NextMappingExitingRowFlags`: exiting (`prev`-only) keys force `visible: false` while preserving `elementId`, `appear`, and `unmountOnExit`.
-  - `NextMappingIdempotenceAndStabilization`: `T(P, P) == P`, and repeated updates with fixed `next` stabilize at update 2 (`T^3 == T^2`, with witness showing `T^2 != T` when an entering key clears `appear: true` to `false`).
-  - `ReentryBeforeAndAfterPruning`: re-adding an exiting key before `handleExit` prunes it sets `visible: true, appear: false`; re-adding it after pruning sets `visible: true, appear: true`.
+  - `NextMappingIdempotenceAndStabilization`: `T(P, P) == P`, and when `next` satisfies `CanonicalRow` (`!appear && visible`, matching `getChildMapping` output), repeated updates with fixed `next` stabilize at update 2 (`T^3 == T^2`, with witness showing `T^2 != T` when an entering key clears `appear: true` to `false`).
+  - `ReentryBeforeAndAfterPruning`: under `CanonicalRow` for `next`, re-adding an exiting key before `handleExit` prunes it sets `visible: true, appear: false`; re-adding it after pruning sets `visible: true, appear: true`.
 
 ### Confirmed-rejected defect witnesses
 
@@ -137,5 +140,5 @@ All 89 obligations verify with zero `assume`, `havoc`, `import`, or `{:axiom}` e
 ### Explicit preconditions and production findings
 
 - **Key-domain precondition (`getChildMapping`):** correspondence requires string keys that enumerate in insertion order and do not collide with `Object.prototype`. Production `getChildMapping` satisfies both because `React.Children.toArray` prefixes every key with `.` (e.g., `.$1`, `.$toString`). Calling raw `mergeChildMappings({}, { toString: row })` throws `TypeError` because `nextKeysPending` is a plain `{}` inheriting `Object.prototype`, and raw numeric keys (`"2"`, `"1"`) enumerate in ascending integer order (`"1"`, `"2"`). Both boundary behaviors are documented by tests in `childMappingKernels.test.tsx`.
-- **Re-entry `appear` asymmetry:** verified by `ReentryBeforeAndAfterPruning` — re-adding a child while its exit is still mounted yields `appear: false` (shared key), whereas re-adding after `handleExit` prunes the key yields `appear: true` (entering key).
-- **`PresenceGroup` stale `handleExit` callback race (shell finding, outside the pure kernel):** in `src/components/PresenceGroup.tsx`, `handleExit(childKey)` checks only `if (childKey in currentChildMapping) return;` before deleting `childKey` from state. On a `remove(k) -> re-add(k) -> remove(k)` sequence, a late `onExit` callback from the first exit can delete `k` prematurely before the second exit finishes. This race is reproduced in `childMappingKernels.test.tsx` as a candidate upstream fix.
+- **Re-entry `appear` asymmetry:** verified by `ReentryBeforeAndAfterPruning` (under `CanonicalRow` for `next`) — re-adding a child while its exit is still mounted yields `appear: false` (shared key), whereas re-adding after `handleExit` prunes the key yields `appear: true` (entering key).
+- **`PresenceGroup` `handleExit` lacks a generation guard (shell observation, outside the pure kernel):** in `src/components/PresenceGroup.tsx`, `handleExit(childKey)` checks only `if (childKey in currentChildMapping) return;` before deleting `childKey` from state, without tagging exit callbacks with an exit generation. If an older exit animation's `onExit` callback were delivered after a `remove(k) -> re-add(k) -> remove(k)` cycle (rather than being cancelled/dropped by the motion component), `handleExit` would delete `k` prematurely before the second exit finishes. `childMappingKernels.test.tsx` demonstrates this defensive scenario with a mock child component that fires a captured stale `onExit` callback.

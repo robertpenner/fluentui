@@ -95,7 +95,13 @@ function normalizeOutTiming(params: seq<ParamCell>, slots: TimingSlotMap, optIn:
   requires (slots.exitDurationIdx != slots.exitDelayIdx)
   requires (slots.exitEasingIdx != slots.exitDelayIdx)
   requires (slots.exitDurationIdx != slots.durationIdx)
+  requires (slots.exitDurationIdx != slots.easingIdx)
+  requires (slots.exitDurationIdx != slots.delayIdx)
+  requires (slots.exitEasingIdx != slots.durationIdx)
   requires (slots.exitEasingIdx != slots.easingIdx)
+  requires (slots.exitEasingIdx != slots.delayIdx)
+  requires (slots.exitDelayIdx != slots.durationIdx)
+  requires (slots.exitDelayIdx != slots.easingIdx)
   requires (slots.exitDelayIdx != slots.delayIdx)
 {
   var i_callbackSource2: seq<ParamCell> := params;
@@ -119,7 +125,13 @@ lemma normalizeOutTiming_ensures(params: seq<ParamCell>, slots: TimingSlotMap, o
   requires (slots.exitDurationIdx != slots.exitDelayIdx)
   requires (slots.exitEasingIdx != slots.exitDelayIdx)
   requires (slots.exitDurationIdx != slots.durationIdx)
+  requires (slots.exitDurationIdx != slots.easingIdx)
+  requires (slots.exitDurationIdx != slots.delayIdx)
+  requires (slots.exitEasingIdx != slots.durationIdx)
   requires (slots.exitEasingIdx != slots.easingIdx)
+  requires (slots.exitEasingIdx != slots.delayIdx)
+  requires (slots.exitDelayIdx != slots.durationIdx)
+  requires (slots.exitDelayIdx != slots.easingIdx)
   requires (slots.exitDelayIdx != slots.delayIdx)
   ensures (|normalizeOutTiming(params, slots, optIn)| == |params|)
 {

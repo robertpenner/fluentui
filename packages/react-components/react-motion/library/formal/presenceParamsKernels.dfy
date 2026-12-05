@@ -95,7 +95,13 @@ function normalizeOutTiming(params: seq<ParamCell>, slots: TimingSlotMap, optIn:
   requires (slots.exitDurationIdx != slots.exitDelayIdx)
   requires (slots.exitEasingIdx != slots.exitDelayIdx)
   requires (slots.exitDurationIdx != slots.durationIdx)
+  requires (slots.exitDurationIdx != slots.easingIdx)
+  requires (slots.exitDurationIdx != slots.delayIdx)
+  requires (slots.exitEasingIdx != slots.durationIdx)
   requires (slots.exitEasingIdx != slots.easingIdx)
+  requires (slots.exitEasingIdx != slots.delayIdx)
+  requires (slots.exitDelayIdx != slots.durationIdx)
+  requires (slots.exitDelayIdx != slots.easingIdx)
   requires (slots.exitDelayIdx != slots.delayIdx)
 {
   var i_callbackSource2: seq<ParamCell> := params;
@@ -119,7 +125,13 @@ lemma normalizeOutTiming_ensures(params: seq<ParamCell>, slots: TimingSlotMap, o
   requires (slots.exitDurationIdx != slots.exitDelayIdx)
   requires (slots.exitEasingIdx != slots.exitDelayIdx)
   requires (slots.exitDurationIdx != slots.durationIdx)
+  requires (slots.exitDurationIdx != slots.easingIdx)
+  requires (slots.exitDurationIdx != slots.delayIdx)
+  requires (slots.exitEasingIdx != slots.durationIdx)
   requires (slots.exitEasingIdx != slots.easingIdx)
+  requires (slots.exitEasingIdx != slots.delayIdx)
+  requires (slots.exitDelayIdx != slots.durationIdx)
+  requires (slots.exitDelayIdx != slots.easingIdx)
   requires (slots.exitDelayIdx != slots.delayIdx)
   ensures (|normalizeOutTiming(params, slots, optIn)| == |params|)
 {
@@ -273,7 +285,32 @@ ghost predicate KeyInAnyGroup(coupledGroups: seq<seq<CoupledAxisSpec>>, idx: int
   exists g :: 0 <= g < |coupledGroups| && KeyInGroup(coupledGroups[g], idx)
 }
 
+ghost predicate GroupEndpointHasVal(params: seq<ParamCell>, group: seq<CoupledAxisSpec>, ep: int)
+{
+  exists a :: 0 <= a < |group| &&
+    var k := endpointKey(group[a], ep);
+    0 <= k < |params| && params[k].val?
+}
+
 // --- Helper proof lemmas ---
+
+lemma GroupEndpointActiveSpec(params: seq<ParamCell>, group: seq<CoupledAxisSpec>, ep: int)
+  ensures isGroupEndpointActive(params, group, ep) <==> GroupEndpointHasVal(params, group, ep)
+{
+  if isGroupEndpointActive(params, group, ep) {
+    var axis :| axis in group &&
+      var key := endpointKey(axis, ep);
+      key >= 0 && key < |params| && params[key].val?;
+    var a :| 0 <= a < |group| && group[a] == axis;
+    assert 0 <= endpointKey(group[a], ep) < |params| && params[endpointKey(group[a], ep)].val?;
+  }
+  if GroupEndpointHasVal(params, group, ep) {
+    var a :| 0 <= a < |group| &&
+      var k := endpointKey(group[a], ep);
+      0 <= k < |params| && params[k].val?;
+    assert group[a] in group;
+  }
+}
 
 lemma FillAxisPreservesVal(current: ParamCell, group: seq<CoupledAxisSpec>, ep: int, idx: int, axisIndex: int)
   requires 0 <= axisIndex <= |group|
@@ -421,8 +458,8 @@ lemma GroupExactCell(params: seq<ParamCell>, coupledGroups: seq<seq<CoupledAxisS
   ensures var k := endpointKey(coupledGroups[g][a], ep);
     var res := applyCoupledGroup(params, coupledGroups[g]);
     |res| == |params| &&
-    (!isGroupEndpointActive(params, coupledGroups[g], ep) ==> res[k] == params[k]) &&
-    (isGroupEndpointActive(params, coupledGroups[g], ep) && !params[k].val? && coupledGroups[g][a].neutral.val? ==>
+    (!GroupEndpointHasVal(params, coupledGroups[g], ep) ==> res[k] == params[k]) &&
+    (GroupEndpointHasVal(params, coupledGroups[g], ep) && !params[k].val? && coupledGroups[g][a].neutral.val? ==>
       res[k] == coupledGroups[g][a].neutral) &&
     (!coupledGroups[g][a].neutral.val? ==> res[k] == params[k]) &&
     (params[k].val? ==> res[k] == params[k])
@@ -432,6 +469,7 @@ lemma GroupExactCell(params: seq<ParamCell>, coupledGroups: seq<seq<CoupledAxisS
   var afterFrom := applyCoupledEndpoint(params, group, 0);
   var afterIn := applyCoupledEndpoint(afterFrom, group, 1);
   var afterTo := applyCoupledEndpoint(afterIn, group, 2);
+  GroupEndpointActiveSpec(params, group, ep);
 
   if ep == 0 {
     if isGroupEndpointActive(params, group, 0) {
@@ -493,8 +531,8 @@ lemma GroupsFromExactCell(params: seq<ParamCell>, coupledGroups: seq<seq<Coupled
   ensures var k := endpointKey(coupledGroups[g][a], ep);
     var res := applyCoupledGroupsFrom(params, coupledGroups, groupIndex);
     |res| == |params| &&
-    (!isGroupEndpointActive(params, coupledGroups[g], ep) ==> res[k] == params[k]) &&
-    (isGroupEndpointActive(params, coupledGroups[g], ep) && !params[k].val? && coupledGroups[g][a].neutral.val? ==>
+    (!GroupEndpointHasVal(params, coupledGroups[g], ep) ==> res[k] == params[k]) &&
+    (GroupEndpointHasVal(params, coupledGroups[g], ep) && !params[k].val? && coupledGroups[g][a].neutral.val? ==>
       res[k] == coupledGroups[g][a].neutral) &&
     (!coupledGroups[g][a].neutral.val? ==> res[k] == params[k]) &&
     (params[k].val? ==> res[k] == params[k])
@@ -516,6 +554,8 @@ lemma GroupsFromExactCell(params: seq<ParamCell>, coupledGroups: seq<seq<Coupled
       assert !KeyInGroup(coupledGroups[groupIndex], k');
       GroupUnmappedUnchanged(params, coupledGroups[groupIndex], k');
     }
+    GroupEndpointActiveSpec(params, coupledGroups[g], ep);
+    GroupEndpointActiveSpec(afterGroup, coupledGroups[g], ep);
     EndpointActiveEquiv(params, afterGroup, coupledGroups[g], ep);
     GroupsFromExactCell(afterGroup, coupledGroups, groupIndex + 1, g, ep, a);
   }
@@ -619,20 +659,20 @@ lemma CoupledExactBehavior(params: seq<ParamCell>, coupledGroups: seq<seq<Couple
   ensures var k := endpointKey(coupledGroups[g][a], ep);
     var res := applyCoupledPoseNeutralsKernel(params, coupledGroups);
     |res| == |params| &&
-    (!isGroupEndpointActive(params, coupledGroups[g], ep) ==> res[k] == params[k]) &&
-    (isGroupEndpointActive(params, coupledGroups[g], ep) && !params[k].val? && coupledGroups[g][a].neutral.val? ==>
+    (!GroupEndpointHasVal(params, coupledGroups[g], ep) ==> res[k] == params[k]) &&
+    (GroupEndpointHasVal(params, coupledGroups[g], ep) && !params[k].val? && coupledGroups[g][a].neutral.val? ==>
       res[k] == coupledGroups[g][a].neutral) &&
     (!coupledGroups[g][a].neutral.val? ==> res[k] == params[k]) &&
     (params[k].val? ==> res[k] == params[k]) &&
-    (isGroupEndpointActive(res, coupledGroups[g], ep) == isGroupEndpointActive(params, coupledGroups[g], ep))
+    (GroupEndpointHasVal(res, coupledGroups[g], ep) == GroupEndpointHasVal(params, coupledGroups[g], ep))
 {
   GroupsFromExactCell(params, coupledGroups, 0, g, ep, a);
   var res := applyCoupledPoseNeutralsKernel(params, coupledGroups);
-  if isGroupEndpointActive(params, coupledGroups[g], ep) {
-    var axis :| axis in coupledGroups[g] &&
-      var key := endpointKey(axis, ep);
-      key >= 0 && key < |params| && params[key].val?;
-    var key := endpointKey(axis, ep);
+  if GroupEndpointHasVal(params, coupledGroups[g], ep) {
+    var a' :| 0 <= a' < |coupledGroups[g]| &&
+      var key := endpointKey(coupledGroups[g][a'], ep);
+      0 <= key < |params| && params[key].val?;
+    var key := endpointKey(coupledGroups[g][a'], ep);
     GroupsFromPreservesVal(params, coupledGroups, 0, key);
     assert res[key].val?;
   } else {
@@ -641,6 +681,8 @@ lemma CoupledExactBehavior(params: seq<ParamCell>, coupledGroups: seq<seq<Couple
     {
       GroupsFromExactCell(params, coupledGroups, 0, g, ep, a');
     }
+    GroupEndpointActiveSpec(params, coupledGroups[g], ep);
+    GroupEndpointActiveSpec(res, coupledGroups[g], ep);
     EndpointActiveEquiv(params, res, coupledGroups[g], ep);
   }
 }
@@ -661,6 +703,8 @@ lemma CoupledGroupIsolation(params1: seq<ParamCell>, params2: seq<ParamCell>, co
     applyCoupledPoseNeutralsKernel(params1, coupledGroups)[k] ==
       applyCoupledPoseNeutralsKernel(params2, coupledGroups)[k]
 {
+  GroupEndpointActiveSpec(params1, coupledGroups[g], ep);
+  GroupEndpointActiveSpec(params2, coupledGroups[g], ep);
   EndpointActiveEquiv(params1, params2, coupledGroups[g], ep);
   GroupsFromExactCell(params1, coupledGroups, 0, g, ep, a);
   GroupsFromExactCell(params2, coupledGroups, 0, g, ep, a);
@@ -682,6 +726,8 @@ lemma CoupledEndpointIsolation(params1: seq<ParamCell>, params2: seq<ParamCell>,
     applyCoupledPoseNeutralsKernel(params1, coupledGroups)[k] ==
       applyCoupledPoseNeutralsKernel(params2, coupledGroups)[k]
 {
+  GroupEndpointActiveSpec(params1, coupledGroups[g], ep);
+  GroupEndpointActiveSpec(params2, coupledGroups[g], ep);
   EndpointActiveEquiv(params1, params2, coupledGroups[g], ep);
   GroupsFromExactCell(params1, coupledGroups, 0, g, ep, a);
   GroupsFromExactCell(params2, coupledGroups, 0, g, ep, a);
@@ -725,13 +771,16 @@ lemma CoupledVariantPrecedence(variantParams: seq<ParamCell>, runtimeParams: seq
     var filled := applyCoupledPoseNeutralsKernel(runtimeParams, coupledGroups);
     |filled| == |runtimeParams| &&
     var merged := mergeParamObjects(variantParams, filled);
-    (isGroupEndpointActive(runtimeParams, coupledGroups[g], ep) &&
+    (GroupEndpointHasVal(runtimeParams, coupledGroups[g], ep) &&
       !runtimeParams[k].val? &&
       coupledGroups[g][a].neutral.val? ==>
         merged[k] == coupledGroups[g][a].neutral) &&
-    (!isGroupEndpointActive(runtimeParams, coupledGroups[g], ep) &&
+    (!GroupEndpointHasVal(runtimeParams, coupledGroups[g], ep) &&
       runtimeParams[k].absent? ==>
-        merged[k] == variantParams[k])
+        merged[k] == variantParams[k]) &&
+    (!GroupEndpointHasVal(runtimeParams, coupledGroups[g], ep) &&
+      runtimeParams[k].undef? ==>
+        merged[k] == undef)
 {
   CoupledGroupsLength(runtimeParams, coupledGroups, 0);
   CoupledExactBehavior(runtimeParams, coupledGroups, g, ep, a);
@@ -820,6 +869,9 @@ lemma WitnessCoupledExactBehavior()
   var groups := [[CoupledAxisSpec(0, -1, 2, val(0)), CoupledAxisSpec(1, -1, 3, val(0))]];
   var params := [val(10), absent, absent, absent];
   CoupledExactBehavior(params, groups, 0, 0, 1);
+  assert endpointKey(groups[0][0], 0) == 0 && params[0].val?;
+  assert GroupEndpointHasVal(params, groups[0], 0);
+  assert applyCoupledPoseNeutralsKernel(params, groups)[1] == val(0);
 }
 
 lemma WitnessCoupledGroupIsolation()
@@ -852,7 +904,14 @@ lemma WitnessCoupledVariantPrecedence()
 {
   var groups := [[CoupledAxisSpec(0, -1, 2, val(0)), CoupledAxisSpec(1, -1, 3, val(0))]];
   var variant := [val(10), val(20), val(30), val(40)];
-  var runtime := [val(50), absent, absent, absent];
+  var runtime := [val(50), absent, absent, undef];
   CoupledVariantPrecedence(variant, runtime, groups, 0, 0, 1);
+  assert endpointKey(groups[0][0], 0) == 0 && runtime[0].val?;
+  assert GroupEndpointHasVal(runtime, groups[0], 0);
+  assert mergeParamObjects(variant, applyCoupledPoseNeutralsKernel(runtime, groups))[1] == val(0);
+  CoupledVariantPrecedence(variant, runtime, groups, 0, 2, 0);
+  assert mergeParamObjects(variant, applyCoupledPoseNeutralsKernel(runtime, groups))[2] == val(30);
+  CoupledVariantPrecedence(variant, runtime, groups, 0, 2, 1);
+  assert mergeParamObjects(variant, applyCoupledPoseNeutralsKernel(runtime, groups))[3] == undef;
 }
 

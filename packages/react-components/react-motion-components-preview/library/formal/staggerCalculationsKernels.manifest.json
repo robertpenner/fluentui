@@ -1,9 +1,9 @@
 {
   "root": ".",
   "source": "staggerCalculationsKernels.ts",
-  "regenScript": "cd packages/react-components/react-motion-components-preview/library/formal && node /workspaces/penner/apps/storybook/node_modules/lemmascript/tools/dist/lsc.js regen --backend=dafny --time-limit=15 --extra-flags=--cores=2 staggerCalculationsKernels.ts",
+  "regenScript": "cd packages/react-components/react-motion-components-preview/library/formal && lsc regen --backend=dafny --time-limit=15 --extra-flags=--cores=2 staggerCalculationsKernels.ts",
   "domain": "structural",
-  "verifiedCount": 53,
+  "verifiedCount": 56,
   "functions": {
     "getStaggerTotalDurationKernel": {
       "parameters": [],
@@ -58,7 +58,8 @@
     "ReversedSymmetry",
     "CompletionAtTotalDuration",
     "SingleExitingZeroDurationAnomaly",
-    "NegativeDelayReducesTotalDurationBelowItemDuration"
+    "NegativeDelayReducesTotalDurationBelowItemDuration",
+    "PerIndexVisibilityFormula"
   ],
   "witnesses": {
     "TotalDurationEmpty": "WitnessTotalDurationEmpty",
@@ -72,7 +73,8 @@
     "EnterExitComplementAfterZero": "WitnessEnterExitComplementAfterZero",
     "CompletionAtTotalDuration": "WitnessCompletionAtTotalDuration",
     "SingleExitingZeroDurationAnomaly": "WitnessSingleExitingZeroDurationAnomaly",
-    "NegativeDelayReducesTotalDurationBelowItemDuration": "WitnessNegativeDelayReducesTotalDurationBelowItemDuration"
+    "NegativeDelayReducesTotalDurationBelowItemDuration": "WitnessNegativeDelayReducesTotalDurationBelowItemDuration",
+    "PerIndexVisibilityFormula": "WitnessPerIndexVisibilityFormula"
   },
   "defects": [
     {
@@ -104,6 +106,12 @@
       "before": "  if (elapsed === 0.0) {\n    return isExit ? 0 : 1;\n  }",
       "after": "  if (elapsed === 0.0) {\n    return 1;\n  }",
       "expectFailing": ["BoundaryAtElapsedZero"]
+    },
+    {
+      "name": "completing all items immediately for any elapsed > 0 violates per-index schedule",
+      "before": "  const stepsFromElapsedTime = Math.floor(elapsed / itemDelay) + 1;\n  return Math.min(itemCount, stepsFromElapsedTime);",
+      "after": "  const stepsFromElapsedTime = Math.floor(elapsed / itemDelay) + itemCount;\n  return Math.min(itemCount, stepsFromElapsedTime);",
+      "expectFailing": ["PerIndexVisibilityFormula"]
     }
   ],
   "refactor": {

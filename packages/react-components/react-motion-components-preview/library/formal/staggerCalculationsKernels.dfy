@@ -410,6 +410,23 @@ lemma NegativeDelayReducesTotalDurationBelowItemDuration(itemCount: int, itemDel
   assert itemDelay * ((itemCount - 1) as real) == -((-itemDelay) * ((itemCount - 1) as real));
 }
 
+lemma PerIndexVisibilityFormula(itemCount: int, elapsed: real, itemDelay: real, itemDuration: real, isExit: bool, reversed: bool, idx: int)
+  requires itemCount > 0
+  requires itemDelay > 0.0
+  requires elapsed > 0.0
+  requires 0 <= idx < itemCount
+  ensures var r := staggerItemsVisibilityAtTimeKernel(itemCount, elapsed, itemDelay, itemDuration, isExit, reversed);
+    r.totalDuration == getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration) &&
+    |r.itemsVisibility| == itemCount &&
+    var steps := MathMin(itemCount, FloorReal(elapsed / itemDelay) + 1);
+    var reached := if reversed then idx >= itemCount - steps else idx < steps;
+    r.itemsVisibility[idx] == (if isExit then !reached else reached)
+{
+  var steps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, isExit);
+  assert steps == MathMin(itemCount, FloorReal(elapsed / itemDelay) + 1);
+  BuildStaggerVisibilitySpec(itemCount, steps, isExit, reversed, 0);
+}
+
 // --- Non-vacuity witnesses ---
 
 lemma WitnessTotalDurationEmpty()
@@ -470,4 +487,10 @@ lemma WitnessSingleExitingZeroDurationAnomaly()
 lemma WitnessNegativeDelayReducesTotalDurationBelowItemDuration()
 {
   NegativeDelayReducesTotalDurationBelowItemDuration(3, -50.0, 200.0);
+}
+
+lemma WitnessPerIndexVisibilityFormula()
+{
+  PerIndexVisibilityFormula(3, 50.0, 100.0, 200.0, false, false, 1);
+  assert staggerItemsVisibilityAtTimeKernel(3, 50.0, 100.0, 200.0, false, false).itemsVisibility[1] == false;
 }

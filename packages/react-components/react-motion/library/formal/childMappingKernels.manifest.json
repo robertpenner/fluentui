@@ -1,7 +1,7 @@
 {
   "root": ".",
   "source": "childMappingKernels.ts",
-  "regenScript": "pnpm --filter @penner/storybook exec lsc regen --backend=dafny --time-limit=20 --extra-flags=--cores=2 childMappingKernels.ts",
+  "regenScript": "cd packages/react-components/react-motion/library/formal && lsc regen --backend=dafny --time-limit=20 --extra-flags=--cores=2 childMappingKernels.ts",
   "domain": "structural",
   "verifiedCount": 89,
   "functions": {
