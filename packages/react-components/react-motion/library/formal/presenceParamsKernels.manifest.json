@@ -1,0 +1,167 @@
+{
+  "root": ".",
+  "source": "presenceParamsKernels.ts",
+  "regenScript": "pnpm --filter @penner/storybook exec lsc regen --backend=dafny --time-limit=15 --extra-flags=--cores=2 presenceParamsKernels.ts",
+  "domain": "structural",
+  "verifiedCount": 92,
+  "functions": {
+    "mergeCell": {
+      "parameters": [],
+      "ensures": []
+    },
+    "mergeParamObjects": {
+      "parameters": [],
+      "requires": ["(|variantParams| == |runtimeParams|)"],
+      "ensures": ["(|mergeParamObjects(variantParams, runtimeParams)| == |variantParams|)"]
+    },
+    "mergeVariantStack": {
+      "parameters": [],
+      "requires": ["forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))"],
+      "ensures": ["(|mergeVariantStack(layers, runtimeParams)| == |runtimeParams|)"]
+    },
+    "normalizeTimingCell": {
+      "parameters": [],
+      "ensures": []
+    },
+    "normalizeOutTiming": {
+      "parameters": [],
+      "requires": [
+        "(0 <= slots.durationIdx)",
+        "(slots.durationIdx < |params|)",
+        "(0 <= slots.exitDurationIdx)",
+        "(slots.exitDurationIdx < |params|)",
+        "(0 <= slots.easingIdx)",
+        "(slots.easingIdx < |params|)",
+        "(0 <= slots.exitEasingIdx)",
+        "(slots.exitEasingIdx < |params|)",
+        "(0 <= slots.delayIdx)",
+        "(slots.delayIdx < |params|)",
+        "(0 <= slots.exitDelayIdx)",
+        "(slots.exitDelayIdx < |params|)",
+        "(slots.exitDurationIdx != slots.exitEasingIdx)",
+        "(slots.exitDurationIdx != slots.exitDelayIdx)",
+        "(slots.exitEasingIdx != slots.exitDelayIdx)",
+        "(slots.exitDurationIdx != slots.durationIdx)",
+        "(slots.exitEasingIdx != slots.easingIdx)",
+        "(slots.exitDelayIdx != slots.delayIdx)"
+      ],
+      "ensures": ["(|normalizeOutTiming(params, slots, optIn)| == |params|)"]
+    },
+    "endpointKey": {
+      "parameters": [],
+      "ensures": []
+    },
+    "isGroupEndpointActive": {
+      "parameters": [],
+      "ensures": []
+    },
+    "fillAxisForKeyFrom": {
+      "parameters": [],
+      "requires": ["(0 <= axisIndex)", "(axisIndex <= |group|)"],
+      "ensures": []
+    },
+    "applyCoupledEndpoint": {
+      "parameters": [],
+      "ensures": ["(|applyCoupledEndpoint(params, group, ep)| == |params|)"]
+    },
+    "applyCoupledGroup": {
+      "parameters": [],
+      "ensures": ["(|applyCoupledGroup(params, group)| == |params|)"]
+    },
+    "applyCoupledGroupsFrom": {
+      "parameters": [],
+      "requires": ["(0 <= groupIndex)", "(groupIndex <= |coupledGroups|)"],
+      "ensures": ["(|applyCoupledGroupsFrom(params, coupledGroups, groupIndex)| == |params|)"]
+    },
+    "applyCoupledPoseNeutralsKernel": {
+      "parameters": [],
+      "ensures": ["(|applyCoupledPoseNeutralsKernel(params, coupledGroups)| == |params|)"]
+    }
+  },
+  "generatedHelpers": ["CallbackIndices", "NormalizeSliceIndex", "SafeSlice"],
+  "specFunctions": ["ValidTimingSlots", "ValidCoupledGroups", "KeyInGroupEndpoint", "KeyInGroup", "KeyInAnyGroup"],
+  "proofLemmas": [
+    "FillAxisUnmappedUnchanged",
+    "FillAxisUniqueMatch",
+    "EndpointPreservesVal",
+    "EndpointUnmappedUnchanged",
+    "GroupPreservesVal",
+    "GroupUnmappedUnchanged",
+    "GroupsFromPreservesVal",
+    "GroupsFromUnmappedUnchanged",
+    "EndpointActiveEquiv",
+    "GroupsFromExactCell"
+  ],
+  "laws": [
+    "FillAxisPreservesVal",
+    "GroupExactCell",
+    "CoupledGroupsLength",
+    "LegacyTimingIdentity",
+    "LegacyTimingVariantComposition",
+    "VariantMergeAssociative",
+    "OptInTimingPrecedence",
+    "TimingUnrelatedParamsPreserved",
+    "TimingNormalizationIdempotent",
+    "CoupledExplicitValuePreservation",
+    "CoupledUnmappedKeyPreservation",
+    "CoupledExactBehavior",
+    "CoupledGroupIsolation",
+    "CoupledEndpointIsolation",
+    "CoupledNeutralFillIdempotent",
+    "CoupledVariantPrecedence"
+  ],
+  "witnesses": {
+    "FillAxisPreservesVal": "WitnessFillAxisPreservesVal",
+    "GroupExactCell": "WitnessGroupExactCell",
+    "CoupledGroupsLength": "WitnessCoupledGroupsLength",
+    "LegacyTimingIdentity": "WitnessLegacyTimingIdentity",
+    "LegacyTimingVariantComposition": "WitnessLegacyTimingVariantComposition",
+    "VariantMergeAssociative": "WitnessVariantMergeAssociative",
+    "OptInTimingPrecedence": "WitnessOptInTimingPrecedence",
+    "TimingUnrelatedParamsPreserved": "WitnessTimingUnrelatedParamsPreserved",
+    "TimingNormalizationIdempotent": "WitnessTimingNormalizationIdempotent",
+    "CoupledExplicitValuePreservation": "WitnessCoupledExplicitValuePreservation",
+    "CoupledUnmappedKeyPreservation": "WitnessCoupledUnmappedKeyPreservation",
+    "CoupledExactBehavior": "WitnessCoupledExactBehavior",
+    "CoupledGroupIsolation": "WitnessCoupledGroupIsolation",
+    "CoupledEndpointIsolation": "WitnessCoupledEndpointIsolation",
+    "CoupledNeutralFillIdempotent": "WitnessCoupledNeutralFillIdempotent",
+    "CoupledVariantPrecedence": "WitnessCoupledVariantPrecedence"
+  },
+  "defects": [
+    {
+      "name": "pre-fix ungated timing copy ignores optIn === false",
+      "before": "if (optIn && target.kind !== 'val' && source.kind === 'val') {",
+      "after": "if (target.kind !== 'val' && source.kind === 'val') {",
+      "expectFailing": ["LegacyTimingIdentity"]
+    },
+    {
+      "name": "opt-in timing copy overwrites an explicit exit timing value",
+      "before": "if (optIn && target.kind !== 'val' && source.kind === 'val') {",
+      "after": "if (optIn && source.kind === 'val') {",
+      "expectFailing": ["OptInTimingPrecedence"]
+    },
+    {
+      "name": "falsy zero check treats duration or delay of 0 as undefined",
+      "before": "if (optIn && target.kind !== 'val' && source.kind === 'val') {",
+      "after": "if (optIn && target.kind !== 'val' && source.kind === 'val' && source.id !== 0) {",
+      "expectFailing": ["OptInTimingPrecedence"]
+    },
+    {
+      "name": "coupled neutral fill overwrites an explicit axis value",
+      "before": "if (key === idx && current.kind !== 'val' && axis.neutral.kind === 'val') {",
+      "after": "if (key === idx && axis.neutral.kind === 'val') {",
+      "expectFailing": ["FillAxisPreservesVal"]
+    },
+    {
+      "name": "coupled neutral fill activates an unauthored endpoint unconditionally",
+      "before": "if (!isGroupEndpointActive(params, group, ep)) {\n    return params.map(cell => cell);\n  }",
+      "after": "if (false && !isGroupEndpointActive(params, group, ep)) {\n    return params.map(cell => cell);\n  }",
+      "expectFailing": ["GroupExactCell"]
+    }
+  ],
+  "refactor": {
+    "before": "if (optIn && target.kind !== 'val' && source.kind === 'val') {",
+    "after": "if (source.kind === 'val' && target.kind !== 'val' && optIn) {"
+  }
+}
