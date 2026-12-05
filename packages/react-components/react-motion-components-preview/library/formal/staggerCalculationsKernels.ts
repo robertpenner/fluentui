@@ -12,30 +12,34 @@ export function getStaggerTotalDurationKernel(itemCount: number, itemDelay: numb
   if (itemCount <= 0) {
     return 0.0;
   }
-  if (itemCount <= 1) {
-    return Math.max(0.0, itemDuration);
+  const clampedDuration = Math.max(0.0, itemDuration);
+  if (itemCount === 1) {
+    return clampedDuration;
   }
-  const staggerDuration = itemDelay * (itemCount - 1);
-  return Math.max(0.0, staggerDuration + itemDuration);
+  const clampedDelay = Math.max(0.0, itemDelay);
+  return clampedDelay * (itemCount - 1) + clampedDuration;
 }
 
 export function computeCompletedStepsKernel(
   itemCount: number,
   elapsed: number,
   itemDelay: number,
+  totalDuration: number,
   isExit: boolean,
 ): number {
   //@ type elapsed real
   //@ type itemDelay real
+  //@ type totalDuration real
   //@ requires itemCount > 0
-  if (itemDelay <= 0.0) {
+  const safeElapsed = Math.max(0.0, elapsed);
+  if (itemDelay <= 0.0 || safeElapsed >= totalDuration) {
     return itemCount;
   }
-  if (elapsed === 0.0) {
+  if (safeElapsed === 0.0) {
     return isExit ? 0 : 1;
   }
-  const stepsFromElapsedTime = Math.floor(elapsed / itemDelay) + 1;
-  return Math.min(itemCount, stepsFromElapsedTime);
+  const stepsFromElapsedTime = Math.floor(safeElapsed / itemDelay) + 1;
+  return Math.max(0, Math.min(itemCount, stepsFromElapsedTime));
 }
 
 export function isStaggerItemVisibleAtStep(
@@ -83,7 +87,7 @@ export function staggerItemsVisibilityAtTimeKernel(
     return { itemsVisibility: [], totalDuration: 0.0 };
   }
   const totalDuration = getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
-  const completedSteps = computeCompletedStepsKernel(itemCount, elapsed, itemDelay, isExit);
+  const completedSteps = computeCompletedStepsKernel(itemCount, elapsed, itemDelay, totalDuration, isExit);
   const itemsVisibility = buildStaggerVisibilityArrayFrom(itemCount, completedSteps, isExit, reversed, 0);
   return { itemsVisibility, totalDuration };
 }

@@ -8,6 +8,8 @@ function FloorReal(x: real): int
 
 function MathMin(a: int, b: int): int { if a <= b then a else b }
 
+function MathMax(a: int, b: int): int { if a >= b then a else b }
+
 function MathMaxReal(a: real, b: real): real { if a >= b then a else b }
 
 datatype StaggerVisibilityResult = StaggerVisibilityResult(itemsVisibility: seq<bool>, totalDuration: real)
@@ -17,27 +19,29 @@ function getStaggerTotalDurationKernel(itemCount: int, itemDelay: real, itemDura
   if (itemCount <= 0) then
     (0 as real)
   else
-    if (itemCount <= 1) then
-      MathMaxReal((0 as real), itemDuration)
+    var clampedDuration := MathMaxReal((0 as real), itemDuration);
+    if (itemCount == 1) then
+      clampedDuration
     else
-      var staggerDuration := (itemDelay * ((itemCount - 1) as real));
-      MathMaxReal((0 as real), (staggerDuration + itemDuration))
+      var clampedDelay := MathMaxReal((0 as real), itemDelay);
+      ((clampedDelay * ((itemCount - 1) as real)) + clampedDuration)
 }
 
-function computeCompletedStepsKernel(itemCount: int, elapsed: real, itemDelay: real, isExit: bool): int
+function computeCompletedStepsKernel(itemCount: int, elapsed: real, itemDelay: real, totalDuration: real, isExit: bool): int
   requires (itemCount > 0)
 {
-  if (itemDelay <= (0 as real)) then
+  var safeElapsed := MathMaxReal((0 as real), elapsed);
+  if ((itemDelay <= (0 as real)) || (safeElapsed >= totalDuration)) then
     itemCount
   else
-    if (elapsed == (0 as real)) then
+    if (safeElapsed == (0 as real)) then
       if isExit then
         0
       else
         1
     else
-      var stepsFromElapsedTime := (FloorReal((elapsed / itemDelay)) + 1);
-      MathMin(itemCount, stepsFromElapsedTime)
+      var stepsFromElapsedTime := (FloorReal((safeElapsed / itemDelay)) + 1);
+      MathMax(0, MathMin(itemCount, stepsFromElapsedTime))
 }
 
 function isStaggerItemVisibleAtStep(itemCount: int, completedSteps: int, idx: int, isExit: bool, reversed: bool): bool
@@ -70,7 +74,7 @@ function staggerItemsVisibilityAtTimeKernel(itemCount: int, elapsed: real, itemD
     StaggerVisibilityResult([], (0 as real))
   else
     var totalDuration := getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
-    var completedSteps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, isExit);
+    var completedSteps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, totalDuration, isExit);
     var itemsVisibility := buildStaggerVisibilityArrayFrom(itemCount, completedSteps, isExit, reversed, 0);
     StaggerVisibilityResult(itemsVisibility, totalDuration)
 }

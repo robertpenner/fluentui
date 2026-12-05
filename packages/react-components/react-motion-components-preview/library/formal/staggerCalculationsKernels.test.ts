@@ -60,12 +60,10 @@ describe('staggerCalculationsKernels formal correspondence', () => {
     }
   });
 
-  it('reproduces the formally proven upstream edge-case findings on production stagger-calculations', () => {
-    // Finding 1 (SingleExitingZeroDurationAnomaly):
+  it('verifies the fixed stagger edge-case properties on production stagger-calculations', () => {
+    // Fixed #77 property 1 (SingleExitingZeroDurationCompletes):
     // When itemCount === 1, itemDelay > 0, itemDuration === 0, and direction === 'exit',
-    // totalDuration is 0 while elapsed === 0 returns [true]. In useStaggerItemsVisibility,
-    // `elapsed < result.totalDuration` (0 < 0) is false on frame 0, so onMotionFinish runs
-    // without scheduling another frame and the single exiting item remains visible.
+    // totalDuration is 0 and elapsed === 0 completes immediately with [false].
     const exitZero = staggerItemsVisibilityAtTime({
       itemCount: 1,
       elapsed: 0,
@@ -73,28 +71,23 @@ describe('staggerCalculationsKernels formal correspondence', () => {
       itemDuration: 0,
       direction: 'exit',
     });
-    expect(exitZero).toEqual({ itemsVisibility: [true], totalDuration: 0 });
+    expect(exitZero).toEqual({ itemsVisibility: [false], totalDuration: 0 });
     expect(exitZero).toEqual(staggerItemsVisibilityAtTimeKernel(1, 0, 100, 0, true, false));
 
-    // Finding 2 (NegativeDelayReducesTotalDurationBelowItemDuration):
-    // When itemCount >= 2, itemDelay < 0, and itemDuration > 0, getStaggerTotalDuration
-    // subtracts |itemDelay| * (itemCount - 1) from itemDuration even though negative itemDelay
-    // triggers all items immediately at t = 0.
+    // Fixed #77 property 2 (NegativeDelayPreservesItemDuration):
+    // When itemCount >= 1, itemDelay <= 0, and itemDuration >= 0, clamping itemDelay to 0
+    // preserves itemDuration rather than subtracting |itemDelay| * (itemCount - 1).
     const negDelayDuration = getStaggerTotalDuration({
       itemCount: 3,
       itemDelay: -50,
       itemDuration: 200,
     });
-    expect(negDelayDuration).toBe(100);
-    expect(negDelayDuration).toBeLessThan(200);
+    expect(negDelayDuration).toBe(200);
     expect(negDelayDuration).toBe(getStaggerTotalDurationKernel(3, -50, 200));
-  });
 
-  it('documents exact-real and integer-count proof boundaries in IEEE-754 binary64 JavaScript', () => {
-    // 1. Binary64 rounding at elapsed === totalDuration:
-    // Exact-real `CompletionAtTotalDuration` proves all items are visible at `elapsed >= totalDuration`.
-    // In binary64, `0.7 * 3 = 2.0999999999999996`, and `2.0999999999999996 / 0.7 = 2.9999999999999996`,
-    // so `Math.floor(elapsed / itemDelay) + 1 = 3` and the final item remains false.
+    // Fixed #77 property 3 (CompletionAtTotalDuration under binary64 division rounding):
+    // Even though `0.7 * 3 / 0.7 === 2.9999999999999996` in binary64, the explicit
+    // `safeElapsed >= totalDuration` guard completes all items at elapsed === totalDuration.
     const total = getStaggerTotalDuration({ itemCount: 4, itemDelay: 0.7, itemDuration: 0 });
     expect(total).toBe(0.7 * 3);
     const atTotal = staggerItemsVisibilityAtTime({
@@ -104,17 +97,13 @@ describe('staggerCalculationsKernels formal correspondence', () => {
       itemDuration: 0,
       direction: 'enter',
     });
-    expect(atTotal.itemsVisibility).toEqual([true, true, true, false]);
+    expect(atTotal.itemsVisibility).toEqual([true, true, true, true]);
+    expect(atTotal).toEqual(staggerItemsVisibilityAtTimeKernel(4, total, 0.7, 0, false, false));
+  });
 
-    // 2. Binary64 underflow on tiny negative itemDelay:
-    // Exact-real `NegativeDelayReducesTotalDurationBelowItemDuration` proves `totalDuration < itemDuration`,
-    // but `-2^-55` rounds away when added to `1` in binary64.
-    const tinyNegativeDelay = -Math.pow(2, -55);
-    expect(getStaggerTotalDuration({ itemCount: 2, itemDelay: tinyNegativeDelay, itemDuration: 1 })).toBe(1);
-
-    // 3. Fractional itemCount outside the Dafny `int` domain:
-    // Production `Array.from({ length: 1.5 })` truncates to length 1, whereas the recursive kernel
-    // expects an integer `itemCount` and recurses for idx = 0, 1 (length 2).
+  it('documents integer-count and finite-real proof boundaries in JavaScript', () => {
+    // 1. Fractional itemCount outside the Dafny `int` domain:
+    // Production floors `itemCount` to 1, whereas the recursive kernel expects an integer `itemCount`.
     expect(
       staggerItemsVisibilityAtTime({
         itemCount: 1.5,
@@ -125,5 +114,17 @@ describe('staggerCalculationsKernels formal correspondence', () => {
       }).itemsVisibility,
     ).toHaveLength(1);
     expect(staggerItemsVisibilityAtTimeKernel(1.5, 0, 100, 200, false, false).itemsVisibility).toHaveLength(2);
+
+    // 2. Non-finite inputs outside the Dafny `real` domain:
+    // Production normalizes NaN/Infinity timings to 0 and rejects non-finite itemCount.
+    expect(
+      staggerItemsVisibilityAtTime({
+        itemCount: 1,
+        elapsed: 50,
+        itemDelay: Number.NaN,
+        itemDuration: 200,
+        direction: 'enter',
+      }),
+    ).toEqual({ itemsVisibility: [true], totalDuration: 200 });
   });
 });

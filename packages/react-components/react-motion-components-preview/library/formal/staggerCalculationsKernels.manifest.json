@@ -28,7 +28,7 @@
       "ensures": []
     }
   },
-  "generatedHelpers": ["FloorReal", "MathMin", "MathMaxReal"],
+  "generatedHelpers": ["FloorReal", "MathMin", "MathMax", "MathMaxReal"],
   "specFunctions": ["CountVisible"],
   "proofLemmas": [
     "CountVisibleMonotone",
@@ -57,8 +57,8 @@
     "EnterExitComplementAfterZero",
     "ReversedSymmetry",
     "CompletionAtTotalDuration",
-    "SingleExitingZeroDurationAnomaly",
-    "NegativeDelayReducesTotalDurationBelowItemDuration",
+    "SingleExitingZeroDurationCompletes",
+    "NegativeDelayPreservesItemDuration",
     "PerIndexVisibilityFormula"
   ],
   "witnesses": {
@@ -72,22 +72,22 @@
     "MonotonicProgressionInElapsed": "WitnessMonotonicProgressionInElapsed",
     "EnterExitComplementAfterZero": "WitnessEnterExitComplementAfterZero",
     "CompletionAtTotalDuration": "WitnessCompletionAtTotalDuration",
-    "SingleExitingZeroDurationAnomaly": "WitnessSingleExitingZeroDurationAnomaly",
-    "NegativeDelayReducesTotalDurationBelowItemDuration": "WitnessNegativeDelayReducesTotalDurationBelowItemDuration",
+    "SingleExitingZeroDurationCompletes": "WitnessSingleExitingZeroDurationCompletes",
+    "NegativeDelayPreservesItemDuration": "WitnessNegativeDelayPreservesItemDuration",
     "PerIndexVisibilityFormula": "WitnessPerIndexVisibilityFormula"
   },
   "defects": [
     {
-      "name": "missing Math.max(0, ...) clamp allows negative total duration",
-      "before": "  const staggerDuration = itemDelay * (itemCount - 1);\n  return Math.max(0.0, staggerDuration + itemDuration);",
-      "after": "  const staggerDuration = itemDelay * (itemCount - 1);\n  return staggerDuration + itemDuration;",
-      "expectFailing": ["TotalDurationNonNegative", "TotalDurationExactFormula"]
+      "name": "missing Math.max(0, ...) clamp on itemDelay allows negative delay to shrink totalDuration",
+      "before": "  const clampedDelay = Math.max(0.0, itemDelay);\n  return clampedDelay * (itemCount - 1) + clampedDuration;",
+      "after": "  const clampedDelay = itemDelay;\n  return clampedDelay * (itemCount - 1) + clampedDuration;",
+      "expectFailing": ["TotalDurationNonNegative", "TotalDurationExactFormula", "NegativeDelayPreservesItemDuration"]
     },
     {
-      "name": "omitting + 1 in completedSteps leaves the final item incomplete at totalDuration",
-      "before": "  const stepsFromElapsedTime = Math.floor(elapsed / itemDelay) + 1;",
-      "after": "  const stepsFromElapsedTime = Math.floor(elapsed / itemDelay);",
-      "expectFailing": ["CompletionAtTotalDuration"]
+      "name": "removing safeElapsed >= totalDuration guard breaks single-item zero-duration exit completion",
+      "before": "  if (itemDelay <= 0.0 || safeElapsed >= totalDuration) {",
+      "after": "  if (itemDelay <= 0.0) {",
+      "expectFailing": ["CompletionAtTotalDuration", "SingleExitingZeroDurationCompletes"]
     },
     {
       "name": "off-by-one strict inequality in reversed index breaks reversal symmetry",
@@ -103,19 +103,19 @@
     },
     {
       "name": "starting exit with 1 completed step at t=0 hides the first item prematurely",
-      "before": "  if (elapsed === 0.0) {\n    return isExit ? 0 : 1;\n  }",
-      "after": "  if (elapsed === 0.0) {\n    return 1;\n  }",
+      "before": "  if (safeElapsed === 0.0) {\n    return isExit ? 0 : 1;\n  }",
+      "after": "  if (safeElapsed === 0.0) {\n    return 1;\n  }",
       "expectFailing": ["BoundaryAtElapsedZero"]
     },
     {
       "name": "completing all items immediately for any elapsed > 0 violates per-index schedule",
-      "before": "  const stepsFromElapsedTime = Math.floor(elapsed / itemDelay) + 1;\n  return Math.min(itemCount, stepsFromElapsedTime);",
-      "after": "  const stepsFromElapsedTime = Math.floor(elapsed / itemDelay) + itemCount;\n  return Math.min(itemCount, stepsFromElapsedTime);",
+      "before": "  const stepsFromElapsedTime = Math.floor(safeElapsed / itemDelay) + 1;\n  return Math.max(0, Math.min(itemCount, stepsFromElapsedTime));",
+      "after": "  const stepsFromElapsedTime = Math.floor(safeElapsed / itemDelay) + itemCount;\n  return Math.max(0, Math.min(itemCount, stepsFromElapsedTime));",
       "expectFailing": ["PerIndexVisibilityFormula"]
     }
   ],
   "refactor": {
-    "before": "  const staggerDuration = itemDelay * (itemCount - 1);\n  return Math.max(0.0, staggerDuration + itemDuration);",
-    "after": "  const staggerSpan = itemDelay * (itemCount - 1);\n  return Math.max(0.0, staggerSpan + itemDuration);"
+    "before": "  const clampedDelay = Math.max(0.0, itemDelay);\n  return clampedDelay * (itemCount - 1) + clampedDuration;",
+    "after": "  const nonNegDelay = Math.max(0.0, itemDelay);\n  return nonNegDelay * (itemCount - 1) + clampedDuration;"
   }
 }

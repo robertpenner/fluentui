@@ -8,6 +8,8 @@ function FloorReal(x: real): int
 
 function MathMin(a: int, b: int): int { if a <= b then a else b }
 
+function MathMax(a: int, b: int): int { if a >= b then a else b }
+
 function MathMaxReal(a: real, b: real): real { if a >= b then a else b }
 
 datatype StaggerVisibilityResult = StaggerVisibilityResult(itemsVisibility: seq<bool>, totalDuration: real)
@@ -17,27 +19,29 @@ function getStaggerTotalDurationKernel(itemCount: int, itemDelay: real, itemDura
   if (itemCount <= 0) then
     (0 as real)
   else
-    if (itemCount <= 1) then
-      MathMaxReal((0 as real), itemDuration)
+    var clampedDuration := MathMaxReal((0 as real), itemDuration);
+    if (itemCount == 1) then
+      clampedDuration
     else
-      var staggerDuration := (itemDelay * ((itemCount - 1) as real));
-      MathMaxReal((0 as real), (staggerDuration + itemDuration))
+      var clampedDelay := MathMaxReal((0 as real), itemDelay);
+      ((clampedDelay * ((itemCount - 1) as real)) + clampedDuration)
 }
 
-function computeCompletedStepsKernel(itemCount: int, elapsed: real, itemDelay: real, isExit: bool): int
+function computeCompletedStepsKernel(itemCount: int, elapsed: real, itemDelay: real, totalDuration: real, isExit: bool): int
   requires (itemCount > 0)
 {
-  if (itemDelay <= (0 as real)) then
+  var safeElapsed := MathMaxReal((0 as real), elapsed);
+  if ((itemDelay <= (0 as real)) || (safeElapsed >= totalDuration)) then
     itemCount
   else
-    if (elapsed == (0 as real)) then
+    if (safeElapsed == (0 as real)) then
       if isExit then
         0
       else
         1
     else
-      var stepsFromElapsedTime := (FloorReal((elapsed / itemDelay)) + 1);
-      MathMin(itemCount, stepsFromElapsedTime)
+      var stepsFromElapsedTime := (FloorReal((safeElapsed / itemDelay)) + 1);
+      MathMax(0, MathMin(itemCount, stepsFromElapsedTime))
 }
 
 function isStaggerItemVisibleAtStep(itemCount: int, completedSteps: int, idx: int, isExit: bool, reversed: bool): bool
@@ -70,7 +74,7 @@ function staggerItemsVisibilityAtTimeKernel(itemCount: int, elapsed: real, itemD
     StaggerVisibilityResult([], (0 as real))
   else
     var totalDuration := getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
-    var completedSteps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, isExit);
+    var completedSteps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, totalDuration, isExit);
     var itemsVisibility := buildStaggerVisibilityArrayFrom(itemCount, completedSteps, isExit, reversed, 0);
     StaggerVisibilityResult(itemsVisibility, totalDuration)
 }
@@ -200,20 +204,33 @@ lemma BuildStaggerVisibilitySpec(itemCount: int, completedSteps: int, isExit: bo
   }
 }
 
-lemma CompletedStepsMonotoneInElapsed(itemCount: int, t1: real, t2: real, itemDelay: real, isExit: bool)
+lemma CompletedStepsMonotoneInElapsed(itemCount: int, t1: real, t2: real, itemDelay: real, totalDuration: real, isExit: bool)
   requires itemCount > 0
   requires itemDelay > 0.0
-  requires 0.0 <= t1 <= t2
-  ensures computeCompletedStepsKernel(itemCount, t1, itemDelay, isExit) <= computeCompletedStepsKernel(itemCount, t2, itemDelay, isExit)
+  requires t1 <= t2
+  ensures computeCompletedStepsKernel(itemCount, t1, itemDelay, totalDuration, isExit) <= computeCompletedStepsKernel(itemCount, t2, itemDelay, totalDuration, isExit)
 {
-  if t1 == 0.0 && t2 == 0.0 {
-  } else if t1 == 0.0 && t2 > 0.0 {
-    RealDivLowerBoundInt(t2, itemDelay, 0);
-    assert FloorReal(t2 / itemDelay) >= 0;
+  var s1 := MathMaxReal(0.0, t1);
+  var s2 := MathMaxReal(0.0, t2);
+  assert 0.0 <= s1 <= s2;
+  if s2 >= totalDuration {
+    // RHS is itemCount, LHS is <= itemCount
+    if s1 >= totalDuration {
+    } else if s1 == 0.0 {
+    } else {
+      RealDivLowerBoundInt(s1, itemDelay, 0);
+    }
   } else {
-    assert t1 > 0.0 && t2 > 0.0;
-    RealDivMonotone(t1, t2, itemDelay);
-    FloorRealMonotone(t1 / itemDelay, t2 / itemDelay);
+    assert s1 < totalDuration && s2 < totalDuration;
+    if s1 == 0.0 && s2 == 0.0 {
+    } else if s1 == 0.0 && s2 > 0.0 {
+      RealDivLowerBoundInt(s2, itemDelay, 0);
+      assert FloorReal(s2 / itemDelay) >= 0;
+    } else {
+      assert s1 > 0.0 && s2 > 0.0;
+      RealDivMonotone(s1, s2, itemDelay);
+      FloorRealMonotone(s1 / itemDelay, s2 / itemDelay);
+    }
   }
 }
 
@@ -222,6 +239,9 @@ lemma CompletedStepsMonotoneInElapsed(itemCount: int, t1: real, t2: real, itemDe
 lemma TotalDurationNonNegative(itemCount: int, itemDelay: real, itemDuration: real)
   ensures getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration) >= 0.0
 {
+  if itemCount > 1 {
+    RealMulNonNeg(MathMaxReal(0.0, itemDelay), (itemCount - 1) as real);
+  }
 }
 
 lemma TotalDurationEmpty(itemCount: int, itemDelay: real, itemDuration: real)
@@ -237,16 +257,15 @@ lemma TotalDurationSingleItem(itemDelay: real, itemDuration: real)
 
 lemma TotalDurationExactFormula(itemCount: int, itemDelay: real, itemDuration: real)
   requires itemCount >= 1
-  ensures getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration) == MathMaxReal(0.0, itemDelay * ((itemCount - 1) as real) + itemDuration)
+  ensures getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration) == MathMaxReal(0.0, itemDelay) * ((itemCount - 1) as real) + MathMaxReal(0.0, itemDuration)
 {
   if itemCount == 1 {
     assert ((itemCount - 1) as real) == 0.0;
-    assert itemDelay * 0.0 == 0.0;
+    assert MathMaxReal(0.0, itemDelay) * 0.0 == 0.0;
   }
 }
 
 lemma TotalDurationMonotonicInItemCount(c1: int, c2: int, itemDelay: real, itemDuration: real)
-  requires itemDelay >= 0.0
   requires c1 <= c2
   ensures getStaggerTotalDurationKernel(c1, itemDelay, itemDuration) <= getStaggerTotalDurationKernel(c2, itemDelay, itemDuration)
 {
@@ -256,7 +275,7 @@ lemma TotalDurationMonotonicInItemCount(c1: int, c2: int, itemDelay: real, itemD
     assert 1 <= c1 <= c2;
     TotalDurationExactFormula(c1, itemDelay, itemDuration);
     TotalDurationExactFormula(c2, itemDelay, itemDuration);
-    RealMulMonotoneLeft(itemDelay, (c1 - 1) as real, (c2 - 1) as real);
+    RealMulMonotoneLeft(MathMaxReal(0.0, itemDelay), (c1 - 1) as real, (c2 - 1) as real);
   }
 }
 
@@ -268,10 +287,7 @@ lemma TotalDurationMonotonicInItemDelay(itemCount: int, d1: real, d2: real, item
   TotalDurationExactFormula(itemCount, d1, itemDuration);
   TotalDurationExactFormula(itemCount, d2, itemDuration);
   var n: real := (itemCount - 1) as real;
-  RealMulMonotoneRight(d1, d2, n);
-  assert d1 * ((itemCount - 1) as real) == d1 * n;
-  assert d2 * ((itemCount - 1) as real) == d2 * n;
-  assert MathMaxReal(0.0, d1 * n + itemDuration) <= MathMaxReal(0.0, d2 * n + itemDuration);
+  RealMulMonotoneRight(MathMaxReal(0.0, d1), MathMaxReal(0.0, d2), n);
 }
 
 lemma TotalDurationMonotonicInItemDuration(itemCount: int, itemDelay: real, dur1: real, dur2: real)
@@ -284,7 +300,8 @@ lemma VisibilityLengthInvariant(itemCount: int, elapsed: real, itemDelay: real, 
   ensures |staggerItemsVisibilityAtTimeKernel(itemCount, elapsed, itemDelay, itemDuration, isExit, reversed).itemsVisibility| == (if itemCount <= 0 then 0 else itemCount)
 {
   if itemCount > 0 {
-    var steps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, isExit);
+    var total := getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
+    var steps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, total, isExit);
     BuildStaggerVisibilitySpec(itemCount, steps, isExit, reversed, 0);
   }
 }
@@ -294,7 +311,8 @@ lemma ImmediateCompletionWhenDelayNonPositive(itemCount: int, elapsed: real, ite
   requires itemDelay <= 0.0
   ensures var vis := staggerItemsVisibilityAtTimeKernel(itemCount, elapsed, itemDelay, itemDuration, isExit, reversed).itemsVisibility; |vis| == itemCount && (forall i | 0 <= i < itemCount :: vis[i] == !isExit)
 {
-  var steps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, isExit);
+  var total := getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
+  var steps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, total, isExit);
   assert steps == itemCount;
   BuildStaggerVisibilitySpec(itemCount, steps, isExit, reversed, 0);
 }
@@ -302,21 +320,24 @@ lemma ImmediateCompletionWhenDelayNonPositive(itemCount: int, elapsed: real, ite
 lemma BoundaryAtElapsedZero(itemCount: int, itemDelay: real, itemDuration: real, isExit: bool, reversed: bool)
   requires itemCount > 0
   requires itemDelay > 0.0
+  requires getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration) > 0.0
   ensures var vis := staggerItemsVisibilityAtTimeKernel(itemCount, 0.0, itemDelay, itemDuration, isExit, reversed).itemsVisibility; |vis| == itemCount && (isExit ==> (forall i | 0 <= i < itemCount :: vis[i] == true)) && (!isExit && !reversed ==> (forall i | 0 <= i < itemCount :: vis[i] == (i == 0))) && (!isExit && reversed ==> (forall i | 0 <= i < itemCount :: vis[i] == (i == itemCount - 1)))
 {
-  var steps := computeCompletedStepsKernel(itemCount, 0.0, itemDelay, isExit);
+  var total := getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
+  var steps := computeCompletedStepsKernel(itemCount, 0.0, itemDelay, total, isExit);
   BuildStaggerVisibilitySpec(itemCount, steps, isExit, reversed, 0);
 }
 
 lemma MonotonicProgressionInElapsed(itemCount: int, t1: real, t2: real, itemDelay: real, itemDuration: real, isExit: bool, reversed: bool)
   requires itemCount > 0
   requires itemDelay > 0.0
-  requires 0.0 <= t1 <= t2
+  requires t1 <= t2
   ensures var v1 := staggerItemsVisibilityAtTimeKernel(itemCount, t1, itemDelay, itemDuration, isExit, reversed).itemsVisibility; var v2 := staggerItemsVisibilityAtTimeKernel(itemCount, t2, itemDelay, itemDuration, isExit, reversed).itemsVisibility; |v1| == itemCount && |v2| == itemCount && (!isExit ==> (forall i | 0 <= i < itemCount :: v1[i] ==> v2[i]) && CountVisible(v1) <= CountVisible(v2)) && (isExit ==> (forall i | 0 <= i < itemCount :: v2[i] ==> v1[i]) && CountVisible(v2) <= CountVisible(v1))
 {
-  var s1 := computeCompletedStepsKernel(itemCount, t1, itemDelay, isExit);
-  var s2 := computeCompletedStepsKernel(itemCount, t2, itemDelay, isExit);
-  CompletedStepsMonotoneInElapsed(itemCount, t1, t2, itemDelay, isExit);
+  var total := getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
+  var s1 := computeCompletedStepsKernel(itemCount, t1, itemDelay, total, isExit);
+  var s2 := computeCompletedStepsKernel(itemCount, t2, itemDelay, total, isExit);
+  CompletedStepsMonotoneInElapsed(itemCount, t1, t2, itemDelay, total, isExit);
   BuildStaggerVisibilitySpec(itemCount, s1, isExit, reversed, 0);
   BuildStaggerVisibilitySpec(itemCount, s2, isExit, reversed, 0);
   var v1 := buildStaggerVisibilityArrayFrom(itemCount, s1, isExit, reversed, 0);
@@ -330,11 +351,12 @@ lemma MonotonicProgressionInElapsed(itemCount: int, t1: real, t2: real, itemDela
 
 lemma EnterExitComplementAfterZero(itemCount: int, elapsed: real, itemDelay: real, itemDuration: real, reversed: bool)
   requires itemCount > 0
-  requires itemDelay <= 0.0 || elapsed != 0.0
+  requires itemDelay <= 0.0 || elapsed > 0.0 || getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration) == 0.0
   ensures var vEnter := staggerItemsVisibilityAtTimeKernel(itemCount, elapsed, itemDelay, itemDuration, false, reversed).itemsVisibility; var vExit := staggerItemsVisibilityAtTimeKernel(itemCount, elapsed, itemDelay, itemDuration, true, reversed).itemsVisibility; |vEnter| == itemCount && |vExit| == itemCount && (forall i | 0 <= i < itemCount :: vExit[i] == !vEnter[i])
 {
-  var sEnter := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, false);
-  var sExit := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, true);
+  var total := getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
+  var sEnter := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, total, false);
+  var sExit := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, total, true);
   assert sEnter == sExit;
   BuildStaggerVisibilitySpec(itemCount, sEnter, false, reversed, 0);
   BuildStaggerVisibilitySpec(itemCount, sExit, true, reversed, 0);
@@ -344,7 +366,8 @@ lemma ReversedSymmetry(itemCount: int, elapsed: real, itemDelay: real, itemDurat
   ensures var v := staggerItemsVisibilityAtTimeKernel(itemCount, elapsed, itemDelay, itemDuration, isExit, reversed).itemsVisibility; var vRev := staggerItemsVisibilityAtTimeKernel(itemCount, elapsed, itemDelay, itemDuration, isExit, !reversed).itemsVisibility; |v| == |vRev| && (forall i | 0 <= i < |v| :: vRev[i] == v[|v| - 1 - i]) && staggerItemsVisibilityAtTimeKernel(itemCount, elapsed, itemDelay, itemDuration, isExit, !(!reversed)) == staggerItemsVisibilityAtTimeKernel(itemCount, elapsed, itemDelay, itemDuration, isExit, reversed)
 {
   if itemCount > 0 {
-    var steps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, isExit);
+    var total := getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
+    var steps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, total, isExit);
     BuildStaggerVisibilitySpec(itemCount, steps, isExit, reversed, 0);
     BuildStaggerVisibilitySpec(itemCount, steps, isExit, !reversed, 0);
   }
@@ -352,78 +375,55 @@ lemma ReversedSymmetry(itemCount: int, elapsed: real, itemDelay: real, itemDurat
 
 lemma CompletionAtTotalDuration(itemCount: int, elapsed: real, itemDelay: real, itemDuration: real, isExit: bool, reversed: bool)
   requires itemCount > 0
-  requires itemDelay > 0.0
-  requires itemDuration >= 0.0
-  requires !isExit || itemCount >= 2 || itemDuration > 0.0
   requires elapsed >= getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration)
   ensures var vis := staggerItemsVisibilityAtTimeKernel(itemCount, elapsed, itemDelay, itemDuration, isExit, reversed).itemsVisibility; |vis| == itemCount && (forall i | 0 <= i < itemCount :: vis[i] == !isExit)
 {
-  TotalDurationExactFormula(itemCount, itemDelay, itemDuration);
+  TotalDurationNonNegative(itemCount, itemDelay, itemDuration);
   var total := getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
-  var steps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, isExit);
-  if elapsed == 0.0 {
-    assert total >= 0.0;
-    assert total == 0.0;
-    if itemCount >= 2 {
-      RealMulMonotoneLeft(itemDelay, 1.0, (itemCount - 1) as real);
-      assert itemDelay * ((itemCount - 1) as real) >= itemDelay > 0.0;
-      assert false;
-    }
-    assert itemCount == 1;
-    assert itemDuration == 0.0;
-    assert !isExit;
-    assert steps == 1;
-  } else {
-    var k: int := itemCount - 1;
-    assert elapsed >= itemDelay * (k as real) + itemDuration;
-    assert itemDelay * (k as real) == (k as real) * itemDelay;
-    assert elapsed >= (k as real) * itemDelay;
-    RealDivLowerBoundInt(elapsed, itemDelay, k);
-    assert FloorReal(elapsed / itemDelay) >= k;
-    assert steps == itemCount;
-  }
+  var steps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, total, isExit);
+  assert steps == itemCount;
   BuildStaggerVisibilitySpec(itemCount, steps, isExit, reversed, 0);
 }
 
-lemma SingleExitingZeroDurationAnomaly(itemDelay: real, reversed: bool)
+lemma SingleExitingZeroDurationCompletes(itemDelay: real, reversed: bool)
   requires itemDelay > 0.0
-  ensures var r := staggerItemsVisibilityAtTimeKernel(1, 0.0, itemDelay, 0.0, true, reversed); r.totalDuration == 0.0 && r.itemsVisibility == [true]
+  ensures var r := staggerItemsVisibilityAtTimeKernel(1, 0.0, itemDelay, 0.0, true, reversed); r.totalDuration == 0.0 && r.itemsVisibility == [false]
 {
-  var steps := computeCompletedStepsKernel(1, 0.0, itemDelay, true);
-  assert steps == 0;
-  BuildStaggerVisibilitySpec(1, 0, true, reversed, 0);
-  var vis := buildStaggerVisibilityArrayFrom(1, 0, true, reversed, 0);
-  assert |vis| == 1 && vis[0] == true;
+  var total := getStaggerTotalDurationKernel(1, itemDelay, 0.0);
+  assert total == 0.0;
+  var steps := computeCompletedStepsKernel(1, 0.0, itemDelay, total, true);
+  assert steps == 1;
+  BuildStaggerVisibilitySpec(1, 1, true, reversed, 0);
+  var vis := buildStaggerVisibilityArrayFrom(1, 1, true, reversed, 0);
+  assert |vis| == 1 && vis[0] == false;
 }
 
-lemma NegativeDelayReducesTotalDurationBelowItemDuration(itemCount: int, itemDelay: real, itemDuration: real)
-  requires itemCount >= 2
-  requires itemDelay < 0.0
-  requires itemDuration > 0.0
-  ensures getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration) < itemDuration
+lemma NegativeDelayPreservesItemDuration(itemCount: int, itemDelay: real, itemDuration: real)
+  requires itemCount >= 1
+  requires itemDelay <= 0.0
+  requires itemDuration >= 0.0
+  ensures getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration) == itemDuration
 {
   TotalDurationExactFormula(itemCount, itemDelay, itemDuration);
-  RealMulMonotoneRight(itemDelay, 0.0, (itemCount - 1) as real);
-  assert ((itemCount - 1) as real) >= 1.0;
-  RealMulMonotoneLeft(-itemDelay, 1.0, (itemCount - 1) as real);
-  assert (-itemDelay) * ((itemCount - 1) as real) >= -itemDelay > 0.0;
-  assert itemDelay * ((itemCount - 1) as real) == -((-itemDelay) * ((itemCount - 1) as real));
+  assert MathMaxReal(0.0, itemDelay) == 0.0;
+  assert 0.0 * ((itemCount - 1) as real) == 0.0;
 }
 
 lemma PerIndexVisibilityFormula(itemCount: int, elapsed: real, itemDelay: real, itemDuration: real, isExit: bool, reversed: bool, idx: int)
   requires itemCount > 0
   requires itemDelay > 0.0
-  requires elapsed > 0.0
+  requires 0.0 < elapsed < getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration)
   requires 0 <= idx < itemCount
   ensures var r := staggerItemsVisibilityAtTimeKernel(itemCount, elapsed, itemDelay, itemDuration, isExit, reversed);
     r.totalDuration == getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration) &&
     |r.itemsVisibility| == itemCount &&
-    var steps := MathMin(itemCount, FloorReal(elapsed / itemDelay) + 1);
+    var steps := MathMax(0, MathMin(itemCount, FloorReal(elapsed / itemDelay) + 1));
     var reached := if reversed then idx >= itemCount - steps else idx < steps;
     r.itemsVisibility[idx] == (if isExit then !reached else reached)
 {
-  var steps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, isExit);
-  assert steps == MathMin(itemCount, FloorReal(elapsed / itemDelay) + 1);
+  var total := getStaggerTotalDurationKernel(itemCount, itemDelay, itemDuration);
+  var steps := computeCompletedStepsKernel(itemCount, elapsed, itemDelay, total, isExit);
+  assert steps == MathMax(0, MathMin(itemCount, FloorReal(elapsed / itemDelay) + 1));
   BuildStaggerVisibilitySpec(itemCount, steps, isExit, reversed, 0);
 }
 
@@ -441,7 +441,7 @@ lemma WitnessTotalDurationExactFormula()
 
 lemma WitnessTotalDurationMonotonicInItemCount()
 {
-  TotalDurationMonotonicInItemCount(1, 3, 100.0, 200.0);
+  TotalDurationMonotonicInItemCount(1, 3, -50.0, 200.0);
 }
 
 lemma WitnessTotalDurationMonotonicInItemDelay()
@@ -479,14 +479,14 @@ lemma WitnessCompletionAtTotalDuration()
   CompletionAtTotalDuration(3, 400.0, 100.0, 200.0, false, false);
 }
 
-lemma WitnessSingleExitingZeroDurationAnomaly()
+lemma WitnessSingleExitingZeroDurationCompletes()
 {
-  SingleExitingZeroDurationAnomaly(100.0, false);
+  SingleExitingZeroDurationCompletes(100.0, false);
 }
 
-lemma WitnessNegativeDelayReducesTotalDurationBelowItemDuration()
+lemma WitnessNegativeDelayPreservesItemDuration()
 {
-  NegativeDelayReducesTotalDurationBelowItemDuration(3, -50.0, 200.0);
+  NegativeDelayPreservesItemDuration(3, -50.0, 200.0);
 }
 
 lemma WitnessPerIndexVisibilityFormula()
