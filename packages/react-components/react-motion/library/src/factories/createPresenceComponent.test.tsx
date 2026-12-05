@@ -10,6 +10,7 @@ import { MOTION_DEFINITION } from './createMotionComponent';
 import type { MotionComponent } from './createMotionComponent';
 import { PresenceGroupChildContext } from '../contexts/PresenceGroupChildContext';
 import { MotionBehaviourProvider } from '../contexts/MotionBehaviourContext';
+import type { PresenceMotionSlotProps } from '../slots/presenceMotionSlot';
 
 const enterKeyframes = [{ opacity: 0 }, { opacity: 1 }];
 const exitKeyframes = [{ opacity: 1 }, { opacity: 0 }];
@@ -1029,7 +1030,7 @@ describe('createPresenceComponent', () => {
       expect(receivedOutSpread?.present).toBe('variantPresent');
       unmountOut();
 
-      // 10. Index signature with an explicit required literal key preserves the required key on .In and .Out
+      // 10. Index signatures preserve explicit required literal keys on .In/.Out and reject mapping index keys
       type IndexedParams = { [i: number]: number; 0: number; from?: number; to?: number };
       const Indexed = createPresenceComponent(stubMotion as PresenceMotionFn<IndexedParams>, {
         poseProps: [{ from: 'from', to: 'to' }],
@@ -1041,6 +1042,29 @@ describe('createPresenceComponent', () => {
       // @ts-expect-error required literal key 0 must not be dropped alongside a numeric index signature
       const missingRequiredZero: MotionParamsOf<typeof Indexed.In> = { from: 2 };
       expect(missingRequiredZero).toBeDefined();
+      // @ts-expect-error mapped opposite pose key 'to' is still omitted on .In alongside a numeric index signature
+      const invalidIndexedInTo: MotionParamsOf<typeof Indexed.In> = { 0: 1, to: 2 };
+      expect(invalidIndexedInTo).toBeDefined();
+      createPresenceComponent(stubMotion as PresenceMotionFn<IndexedParams>, {
+        poseProps: [
+          // @ts-expect-error required numeric literal key 0 absorbed into [i: number] cannot be mapped in poseProps
+          { from: 'from', to: 0 },
+        ],
+      });
+      type TemplateIndexedParams = { [k: `x${string}`]: number; xReq: number; from?: number; to?: number };
+      createPresenceComponent(stubMotion as PresenceMotionFn<TemplateIndexedParams>, {
+        poseProps: [
+          // @ts-expect-error required template-literal key absorbed into index signature cannot be mapped in poseProps
+          { from: 'from', to: 'xReq' },
+        ],
+      });
+      type ProtoParams = { __proto__?: number; to?: number };
+      createPresenceComponent(stubMotion as PresenceMotionFn<ProtoParams>, {
+        poseProps: [
+          // @ts-expect-error __proto__ cannot be mapped in poseProps
+          { from: '__proto__', to: 'to' },
+        ],
+      });
 
       // 11. Timing keys (BasePresenceParams) cannot be mapped in poseProps
       createPresenceComponent(stubMotion as PresenceMotionFn<PlainParams>, {
@@ -1057,6 +1081,47 @@ describe('createPresenceComponent', () => {
           ],
         ],
       });
+
+      // 12. PresenceComponent preserves contravariant inference for generic slot mergers
+      // (regression test for react-drawer's mergePresenceSlots(backdropMotion, OverlaySurfaceBackdropMotion, { size })).
+      type BaseBackdropParams = { duration?: number; outOpacity?: number };
+      type EnhancedBackdropParams = { size: 'small' | 'medium' };
+      const EnhancedBackdropMotion = createPresenceComponent(({ size }: EnhancedBackdropParams) => ({
+        enter: { keyframes: enterKeyframes, duration: size === 'small' ? 100 : 200 },
+        exit: { keyframes: exitKeyframes, duration: size === 'small' ? 100 : 200 },
+      }));
+      const mergeSlot = <
+        BaseParams extends Record<string, MotionParam> = {},
+        EnhancedParams extends Record<string, MotionParam> = {},
+      >(
+        inputSlot: PresenceMotionSlotProps<EnhancedParams> | null | undefined,
+        Component: PresenceComponent<EnhancedParams>,
+        params: EnhancedParams,
+      ): PresenceMotionSlotProps<BaseParams> | null =>
+        inputSlot === null || !Component
+          ? null
+          : ({ ...inputSlot, ...params } as unknown as PresenceMotionSlotProps<BaseParams>);
+      const intersectedBackdropSlot:
+        | (PresenceMotionSlotProps<EnhancedBackdropParams> & PresenceMotionSlotProps<BaseBackdropParams>)
+        | undefined = undefined;
+      const mergedBackdropSlot: PresenceMotionSlotProps<BaseBackdropParams> | null = mergeSlot(
+        intersectedBackdropSlot,
+        EnhancedBackdropMotion,
+        { size: 'small' },
+      );
+      expect(mergedBackdropSlot).toBeDefined();
+      const upcastFixedOmit = <P extends { duration?: number; exitDuration?: number; from?: number; to?: number }>(
+        component: PresenceComponent<P, 'to', 'from'>,
+      ): PresenceComponent<P> => component;
+      const upcastGenericOmit = <
+        P extends Record<string, MotionParam>,
+        InOmit extends keyof P,
+        OutOmit extends keyof P,
+      >(
+        component: PresenceComponent<P, InOmit, OutOmit>,
+      ): PresenceComponent<P> => component;
+      expect(typeof upcastFixedOmit).toBe('function');
+      expect(typeof upcastGenericOmit).toBe('function');
 
       const soundProofs: [
         PlainInSound,
