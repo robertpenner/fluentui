@@ -1,0 +1,6 @@
+{
+  "type": "patch",
+  "comment": "fix: complete zero-duration single-item Stagger exits and clamp negative itemDelay/itemDuration in getStaggerTotalDuration",
+  "packageName": "@fluentui/react-motion-components-preview",
+  "email": "robertpenner@microsoft.com"
+}
