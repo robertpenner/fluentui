@@ -6,7 +6,7 @@ import { DEFAULT_ITEM_DELAY, DEFAULT_ITEM_DURATION } from './constants';
  * until the final item's animation completes.
  *
  * Uses the formula:
- *   max(0, itemDelay * (itemCount - 1) + itemDuration)
+ *   max(0, itemDelay) * (itemCount - 1) + max(0, itemDuration)
  *
  * @param params.itemCount    Total number of items to stagger
  * @param params.itemDelay    Milliseconds between the start of each item (default: DEFAULT_ITEM_DELAY)
@@ -23,11 +23,9 @@ export function getStaggerTotalDuration({
   if (itemCount <= 0) {
     return 0;
   }
-  if (itemCount <= 1) {
-    return Math.max(0, itemDuration);
-  }
-  const staggerDuration = itemDelay * (itemCount - 1);
-  return Math.max(0, staggerDuration + itemDuration);
+  const clampedDelay = Math.max(0, itemDelay);
+  const clampedDuration = Math.max(0, itemDuration);
+  return clampedDelay * (itemCount - 1) + clampedDuration;
 }
 
 export interface StaggerItemsVisibilityAtTimeParams
@@ -60,8 +58,9 @@ export function staggerItemsVisibilityAtTime({
 
   // Calculate progression through the stagger sequence
   let completedSteps: number;
-  if (itemDelay <= 0) {
-    // When itemDelay is 0 or negative, all steps complete immediately
+  if (itemDelay <= 0 || elapsed >= totalDuration) {
+    // When itemDelay is non-positive or elapsed has reached totalDuration (including totalDuration === 0),
+    // all steps complete immediately
     completedSteps = itemCount;
   } else {
     // Both enter and exit should start their first item immediately, but handle t=0 differently
@@ -71,7 +70,7 @@ export function staggerItemsVisibilityAtTime({
     } else {
       // After t=0, both directions should progress at the same rate
       const stepsFromElapsedTime = Math.floor(elapsed / itemDelay) + 1;
-      completedSteps = Math.min(itemCount, stepsFromElapsedTime);
+      completedSteps = Math.max(0, Math.min(itemCount, stepsFromElapsedTime));
     }
   }
 

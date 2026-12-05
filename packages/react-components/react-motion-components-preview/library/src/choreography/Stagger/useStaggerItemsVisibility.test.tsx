@@ -398,4 +398,46 @@ describe('useStaggerItemsVisibility', () => {
       expect(mockRequestAnimationFrame).not.toHaveBeenCalled(); // No animation on first render
     });
   });
+
+  describe('Zero-duration single-item exit completion', () => {
+    it('hides a single exiting item and fires onMotionFinish when itemDuration is 0 and itemDelay > 0', () => {
+      const mockOnMotionFinish = jest.fn();
+      const childMapping = createChildMapping(1);
+
+      const TestComponent = ({ direction }: { direction: 'enter' | 'exit' }) => {
+        const { itemsVisibility } = useStaggerItemsVisibility({
+          childMapping,
+          itemDelay: 100,
+          itemDuration: 0,
+          direction,
+          hideMode: 'visibilityStyle',
+          onMotionFinish: mockOnMotionFinish,
+        });
+        return <div data-testid="visibility">{JSON.stringify(mappingToArray(itemsVisibility, childMapping))}</div>;
+      };
+
+      const { getByTestId, rerender } = render(<TestComponent direction="enter" />);
+      expect(JSON.parse(getByTestId('visibility').textContent!)).toEqual([true]);
+
+      mockOnMotionFinish.mockClear();
+      mockRequestAnimationFrame.mockClear();
+
+      act(() => {
+        rerender(<TestComponent direction="exit" />);
+      });
+
+      const callsBeforeTick = mockRequestAnimationFrame.mock.calls.length;
+      expect(callsBeforeTick).toBeGreaterThan(0);
+      const tick = mockRequestAnimationFrame.mock.calls[callsBeforeTick - 1][0] as (now: number) => void;
+
+      act(() => {
+        tick(1000);
+      });
+
+      // With totalDuration === 0, frame 0 completes immediately and must hide the exiting item
+      expect(JSON.parse(getByTestId('visibility').textContent!)).toEqual([false]);
+      expect(mockOnMotionFinish).toHaveBeenCalledTimes(1);
+      expect(mockRequestAnimationFrame).toHaveBeenCalledTimes(callsBeforeTick);
+    });
+  });
 });

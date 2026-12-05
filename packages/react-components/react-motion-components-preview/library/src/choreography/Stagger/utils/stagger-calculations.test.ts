@@ -21,6 +21,16 @@ describe('Stagger Calculations', () => {
       // Uses DEFAULT_ITEM_DELAY=100, DEFAULT_ITEM_DURATION=200
       expect(getStaggerTotalDuration({ itemCount: 3 })).toBe(400);
     });
+
+    it('clamps negative itemDelay to 0 so multi-item totalDuration stays at least itemDuration', () => {
+      expect(getStaggerTotalDuration({ itemCount: 3, itemDelay: -50, itemDuration: 200 })).toBe(200);
+      expect(getStaggerTotalDuration({ itemCount: 5, itemDelay: -100, itemDuration: 200 })).toBe(200);
+    });
+
+    it('clamps negative itemDuration to 0 so multi-item totalDuration preserves stagger span', () => {
+      expect(getStaggerTotalDuration({ itemCount: 3, itemDelay: 100, itemDuration: -50 })).toBe(200);
+      expect(getStaggerTotalDuration({ itemCount: 1, itemDelay: 100, itemDuration: -50 })).toBe(0);
+    });
   });
 
   describe('staggerItemsVisibilityAtTime - ENTER timing', () => {
@@ -206,10 +216,39 @@ describe('Stagger Calculations', () => {
         itemCount: 3,
         elapsed: 0,
         itemDelay: -50,
+        itemDuration: 200,
         direction: 'enter',
       });
 
       expect(result.itemsVisibility).toEqual([true, true, true]);
+      expect(result.totalDuration).toBe(200);
+    });
+
+    it('completes a single exiting item immediately at t=0 when itemDuration is 0', () => {
+      const result = staggerItemsVisibilityAtTime({
+        itemCount: 1,
+        elapsed: 0,
+        itemDelay: 100,
+        itemDuration: 0,
+        direction: 'exit',
+      });
+
+      expect(result.totalDuration).toBe(0);
+      expect(result.itemsVisibility).toEqual([false]);
+    });
+
+    it('completes a single exiting item immediately at t=0 when reversed and itemDuration is 0', () => {
+      const result = staggerItemsVisibilityAtTime({
+        itemCount: 1,
+        elapsed: 0,
+        itemDelay: 100,
+        itemDuration: 0,
+        direction: 'exit',
+        reversed: true,
+      });
+
+      expect(result.totalDuration).toBe(0);
+      expect(result.itemsVisibility).toEqual([false]);
     });
   });
 });
