@@ -428,6 +428,7 @@ describe('useStaggerItemsVisibility', () => {
 
       const callsBeforeTick = mockRequestAnimationFrame.mock.calls.length;
       expect(callsBeforeTick).toBeGreaterThan(0);
+      expect(mockOnMotionFinish).not.toHaveBeenCalled();
       const tick = mockRequestAnimationFrame.mock.calls[callsBeforeTick - 1][0] as (now: number) => void;
 
       act(() => {

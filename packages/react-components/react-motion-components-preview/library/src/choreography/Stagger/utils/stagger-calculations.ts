@@ -20,12 +20,16 @@ export function getStaggerTotalDuration({
 }: {
   itemCount: number;
 } & Pick<StaggerProps, 'itemDelay' | 'itemDuration'>): number {
-  if (itemCount <= 0) {
+  const count = Math.floor(itemCount);
+  if (!(count > 0)) {
     return 0;
   }
-  const clampedDelay = Math.max(0, itemDelay);
   const clampedDuration = Math.max(0, itemDuration);
-  return clampedDelay * (itemCount - 1) + clampedDuration;
+  if (count === 1) {
+    return clampedDuration;
+  }
+  const clampedDelay = Math.max(0, itemDelay);
+  return clampedDelay * (count - 1) + clampedDuration;
 }
 
 export interface StaggerItemsVisibilityAtTimeParams
@@ -49,19 +53,20 @@ export function staggerItemsVisibilityAtTime({
   itemsVisibility: boolean[];
   totalDuration: number;
 } {
-  // If no items, return the empty state
-  if (itemCount <= 0) {
+  // Normalize count to match Array.from({ length }) and guard non-positive / NaN counts
+  const count = Math.floor(itemCount);
+  if (!(count > 0)) {
     return { itemsVisibility: [], totalDuration: 0 };
   }
 
-  const totalDuration = getStaggerTotalDuration({ itemCount, itemDelay, itemDuration });
+  const totalDuration = getStaggerTotalDuration({ itemCount: count, itemDelay, itemDuration });
 
   // Calculate progression through the stagger sequence
   let completedSteps: number;
   if (itemDelay <= 0 || elapsed >= totalDuration) {
     // When itemDelay is non-positive or elapsed has reached totalDuration (including totalDuration === 0),
     // all steps complete immediately
-    completedSteps = itemCount;
+    completedSteps = count;
   } else {
     // Both enter and exit should start their first item immediately, but handle t=0 differently
     if (elapsed === 0) {
@@ -70,14 +75,14 @@ export function staggerItemsVisibilityAtTime({
     } else {
       // After t=0, both directions should progress at the same rate
       const stepsFromElapsedTime = Math.floor(elapsed / itemDelay) + 1;
-      completedSteps = Math.max(0, Math.min(itemCount, stepsFromElapsedTime));
+      completedSteps = Math.max(0, Math.min(count, stepsFromElapsedTime));
     }
   }
 
-  const itemsVisibility = Array.from({ length: itemCount }, (_, idx) => {
+  const itemsVisibility = Array.from({ length: count }, (_, idx) => {
     // Calculate based on progression through the sequence (enter pattern)
     const fromStart = idx < completedSteps;
-    const fromEnd = idx >= itemCount - completedSteps;
+    const fromEnd = idx >= count - completedSteps;
 
     let itemVisible = reversed ? fromEnd : fromStart;
 

@@ -13,7 +13,7 @@ describe('Stagger Calculations', () => {
 
     it('calculates correct duration for multiple items', () => {
       // 3 items, 100ms delay, 200ms duration
-      // Formula: max(0, delay * (count - 1) + itemDuration) = max(0, 100 * 2 + 200) = 400
+      // Formula: max(0, itemDelay) * (count - 1) + max(0, itemDuration) = 100 * 2 + 200 = 400
       expect(getStaggerTotalDuration({ itemCount: 3, itemDelay: 100, itemDuration: 200 })).toBe(400);
     });
 
@@ -30,6 +30,17 @@ describe('Stagger Calculations', () => {
     it('clamps negative itemDuration to 0 so multi-item totalDuration preserves stagger span', () => {
       expect(getStaggerTotalDuration({ itemCount: 3, itemDelay: 100, itemDuration: -50 })).toBe(200);
       expect(getStaggerTotalDuration({ itemCount: 1, itemDelay: 100, itemDuration: -50 })).toBe(0);
+    });
+
+    it('ignores itemDelay for a single item even when itemDelay is Infinity or NaN', () => {
+      expect(getStaggerTotalDuration({ itemCount: 1, itemDelay: Infinity, itemDuration: 200 })).toBe(200);
+      expect(getStaggerTotalDuration({ itemCount: 1, itemDelay: Number.NaN, itemDuration: 200 })).toBe(200);
+    });
+
+    it('truncates fractional itemCount and guards NaN so duration is never negative', () => {
+      expect(getStaggerTotalDuration({ itemCount: 0.5, itemDelay: 100, itemDuration: 0 })).toBe(0);
+      expect(getStaggerTotalDuration({ itemCount: 1.5, itemDelay: 100, itemDuration: 200 })).toBe(200);
+      expect(getStaggerTotalDuration({ itemCount: Number.NaN, itemDelay: 100, itemDuration: 200 })).toBe(0);
     });
   });
 
@@ -249,6 +260,52 @@ describe('Stagger Calculations', () => {
 
       expect(result.totalDuration).toBe(0);
       expect(result.itemsVisibility).toEqual([false]);
+    });
+
+    it('completes all items at elapsed === totalDuration even under binary64 division rounding (4 items, 0.7ms delay)', () => {
+      const totalDuration = getStaggerTotalDuration({ itemCount: 4, itemDelay: 0.7, itemDuration: 0 });
+      const result = staggerItemsVisibilityAtTime({
+        itemCount: 4,
+        elapsed: totalDuration,
+        itemDelay: 0.7,
+        itemDuration: 0,
+        direction: 'enter',
+      });
+
+      expect(result.totalDuration).toBe(totalDuration);
+      expect(result.itemsVisibility).toEqual([true, true, true, true]);
+    });
+
+    it('aligns fractional and NaN itemCount between totalDuration and itemsVisibility', () => {
+      expect(
+        staggerItemsVisibilityAtTime({
+          itemCount: 0.5,
+          elapsed: 0,
+          itemDelay: 100,
+          itemDuration: 200,
+          direction: 'enter',
+        }),
+      ).toEqual({ itemsVisibility: [], totalDuration: 0 });
+
+      expect(
+        staggerItemsVisibilityAtTime({
+          itemCount: 1.5,
+          elapsed: 0,
+          itemDelay: 100,
+          itemDuration: 200,
+          direction: 'enter',
+        }),
+      ).toEqual({ itemsVisibility: [true], totalDuration: 200 });
+
+      expect(
+        staggerItemsVisibilityAtTime({
+          itemCount: Number.NaN,
+          elapsed: 0,
+          itemDelay: 100,
+          itemDuration: 200,
+          direction: 'enter',
+        }),
+      ).toEqual({ itemsVisibility: [], totalDuration: 0 });
     });
   });
 });
