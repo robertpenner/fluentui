@@ -1,6 +1,10 @@
 # `@fluentui/react-motion-components-preview` Formal Verification
 
-This directory contains LemmaScript + Dafny proofs for the pure stagger timing and visibility calculations in `src/choreography/Stagger/utils/stagger-calculations.ts` (`getStaggerTotalDuration` and `staggerItemsVisibilityAtTime`).
+This directory contains LemmaScript + Dafny proofs for three pure timing and scheduling kernels in `@fluentui/react-motion-components-preview`:
+
+1. **`staggerCalculationsKernels`** (`src/choreography/Stagger/utils/stagger-calculations.ts`): legacy `@deprecated Stagger` total duration and per-item visibility calculations (`56` verified obligations, `6/6` defect mutations rejected).
+2. **`choreographyTimingKernels`** (`src/choreography/choreography.ts`): POJO choreography atom timing (`delay`, `duration`, `iterations`, `endDelay`), sequence cursor advancement, empty-subtree transparency, negative-gap total extent, stagger ordering, and trailing hold spacer emission (`42` verified obligations, `6/6` defect mutations rejected).
+3. **`choreographyFillKernels`** (`src/choreography/choreography.ts`): POJO choreography effective fill defaulting, chronological `(signedStart, ordinal)` ordering, backward-fill stripping, and mixed-property atom partitioning (`63` verified obligations, `5/5` defect mutations rejected).
 
 No LemmaScript or Dafny packages are added to Fluent UI's `package.json` or `yarn.lock`. Verification runs via Penner's pinned toolchain (`lemmascript@0.6.18` and `dafny 4.11.0`).
 
@@ -12,7 +16,25 @@ From `/workspaces/penner`:
 node scripts/lemmascript-verifier.mjs \
   /workspaces/fluentui/packages/react-components/react-motion-components-preview/library/formal/staggerCalculationsKernels.manifest.json \
   --mutations
+
+node scripts/lemmascript-verifier.mjs \
+  /workspaces/fluentui/packages/react-components/react-motion-components-preview/library/formal/choreographyTimingKernels.manifest.json \
+  --mutations
+
+node scripts/lemmascript-verifier.mjs \
+  /workspaces/fluentui/packages/react-components/react-motion-components-preview/library/formal/choreographyFillKernels.manifest.json \
+  --mutations
 ```
+
+To run all Jest differential correspondence tests from `/workspaces/fluentui`:
+
+```bash
+yarn nx run react-motion-components-preview:test --testPathPatterns=formal/
+```
+
+---
+
+## 1. `staggerCalculationsKernels`
 
 To regenerate the Dafny model after editing `staggerCalculationsKernels.ts` (matching `regenScript` in the manifest, using Penner's pinned `lsc`):
 
@@ -22,7 +44,7 @@ cd /workspaces/fluentui/packages/react-components/react-motion-components-previe
   regen --backend=dafny --time-limit=15 --extra-flags=--cores=2 staggerCalculationsKernels.ts
 ```
 
-To run the Jest differential correspondence tests from `/workspaces/fluentui`:
+To run just the stagger Jest differential correspondence tests from `/workspaces/fluentui`:
 
 ```bash
 yarn nx run react-motion-components-preview:test --testPathPatterns=staggerCalculationsKernels.test.ts
@@ -84,3 +106,33 @@ Verification surfaced three concrete edge-case behaviors in upstream `stagger-ca
   2. `itemCount = 2, itemDelay = -2^-55, itemDuration = 1`: binary64 addition rounds `1 - 2^-55` back to `1`, so `totalDuration === itemDuration` rather than `< itemDuration`.
   3. Non-integer `itemCount` (e.g., `1.5`): outside the Dafny `int` domain; production `Array.from({ length: 1.5 })` truncates to length `1`, while the recursive integer-domain kernel produces length `2`.
 - **React hook lifecycle and `requestAnimationFrame` scheduling:** `useStaggerItemsVisibility.tsx` effect timing and DOM/WAAPI execution are outside the Dafny model.
+
+---
+
+## 2. `choreographyTimingKernels`
+
+Models the pure timing algebra of `src/choreography/choreography.ts` (`resolveChoreography`, `sequence`, `stagger`, `layer`, `hold`) over exact mathematical `real` timestamps with explicit unbounded (`iterations: Infinity`) tracking:
+
+- **42 verified obligations, 0 errors**, 0 `assume`/`havoc`/`{:axiom}`, **6/6 defect mutations rejected** (`choreographyTimingKernels.manifest.json`).
+- **Key proven laws:**
+  - `activeSpanKernel`: zero duration always produces finite span `0` even for unbounded iterations (`0 * Infinity === 0` in WAAPI).
+  - `atomTimingKernel`: `rawEnd = start + activeSpan + endDelay` preserves signed values mid-tree without premature clamping; `observableEnd = max(0, rawEnd)`.
+  - `shiftSummaryKernel` / `parallelMaxKernel`: empty summaries (`hasEvent == false`) are transparent identities; `parallelMax` is commutative, associative, and propagates unboundedness.
+  - `nextSequenceStartKernel` / `foldSequenceFromKernel`: empty subtrees never advance the sequence cursor or double gaps; steps after an unbounded predecessor fail with `afterUnbounded`; negative gaps that pull a step before `origin` fail with `beforeOrigin`; valid overlapping negative gaps preserve `totalExtent >= max(step ends)`.
+  - `staggerRankKernel` / `memberStartKernel`: forward and reverse ranks are exact involutions (`rank_rev(i) == n - 1 - i`) and produce monotonic additive offsets `origin + memberDelay + rank * interval`.
+  - `spacerKernel`: emits a zero-property timing spacer iff a finite authored event extends strictly beyond a finite paint end (`delay = maxPaintEnd`, `duration = authoredObs - maxPaintEnd`).
+- **Differential test:** `choreographyTimingKernels.test.ts` checks production `resolveChoreography` against every kernel across finite/zero/infinite iterations, positive/zero/negative delays and `endDelay`, empty subtrees, negative-gap total extent, forward/reverse stagger, and trailing holds.
+
+---
+
+## 3. `choreographyFillKernels`
+
+Models the fill-defaulting, chronological ordering, backward-fill stripping, and mixed-property atom partitioning pass in `src/choreography/choreography.ts`:
+
+- **63 verified obligations, 0 errors**, 0 `assume`/`havoc`/`{:axiom}`, **5/5 defect mutations rejected** (`choreographyFillKernels.manifest.json`).
+- **Key proven laws:**
+  - `effectiveFillKernel`: preserves every authored fill verbatim (including `'auto'`), defaults omitted fill to `'both'` when choreographed or `signedStart > 0`, and leaves unchoreographed non-positive-start atoms untouched.
+  - `withoutBackwardKernel`: maps `'both' -> 'forwards'`, `'backwards' -> 'none'`, leaves `'forwards'`, `'none'`, and `'auto'` unchanged, and is idempotent.
+  - `stableOrderKernel`: stably sorts rows by `(signedStart, ordinal)` without dropping or duplicating any row.
+  - `normalizeRowKernel` / `normalizeTimelineFillKernel`: never strips rows with `signedStart <= 0` or equal-start ties; preserves distinct `(effectTargetId, propertyId)` histories independently; strips backward fill on strictly later positive-start repeated properties; splits mixed repeated/fresh rows into `[repeated with strippedFill, fresh with original fill]` preserving every `(effectTargetId, signedStart, propertyId)` triple.
+- **Differential test:** `choreographyFillKernels.test.ts` checks production `resolveChoreography` (including canonical `(target, pseudoElement)` scoping and independent `reducedMotion` fill normalization) against `effectiveFillKernel`, `withoutBackwardKernel`, `stableOrderKernel`, and `normalizeTimelineFillKernel`.
