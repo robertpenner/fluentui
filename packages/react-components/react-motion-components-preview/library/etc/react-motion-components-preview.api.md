@@ -10,7 +10,7 @@ import { createPresenceComponent } from '@fluentui/react-motion';
 import { MotionComponent } from '@fluentui/react-motion';
 import { MotionParam } from '@fluentui/react-motion';
 import { PresenceComponent } from '@fluentui/react-motion';
-import type { PresenceComponentOptions } from '@fluentui/react-motion';
+import { PresenceComponentOptions } from '@fluentui/react-motion';
 import type { PresenceComponentProps } from '@fluentui/react-motion';
 import type { PresenceDirection } from '@fluentui/react-motion';
 import { PresenceMotion } from '@fluentui/react-motion';
@@ -109,12 +109,13 @@ export type CreateChoreographyOptions = {
 };
 
 // @public
-export function createChoreographyPresenceComponent<MotionParams extends Record<string, MotionParam> = {}, FromKeys extends keyof MotionParams = never, ToKeys extends keyof MotionParams = never, InKeys extends keyof MotionParams = never>(value: PresenceChoreographyMotion | PresenceChoreographyMotionFn<MotionParams>, options?: CreateChoreographyPresenceOptions<MotionParams, FromKeys, ToKeys, InKeys>): ReturnType<typeof createPresenceComponent<MotionParams, FromKeys, ToKeys, InKeys>>;
+export function createChoreographyPresenceComponent<MotionParams extends Record<string, MotionParam> = {}, const PoseProps extends NonNullable<PresenceComponentOptions<NoInfer<MotionParams>>['poseProps']> | readonly [] = readonly []>(value: PresenceChoreographyMotion | PresenceChoreographyMotionFn<MotionParams>, options: CreateChoreographyPresenceOptions<MotionParams, PoseProps>): ReturnType<typeof createPresenceComponent<MotionParams, PoseProps>>;
 
 // @public
-export type CreateChoreographyPresenceOptions<MotionParams extends Record<string, MotionParam> = {}, FromKeys extends keyof MotionParams = never, ToKeys extends keyof MotionParams = never, InKeys extends keyof MotionParams = never> = Partial<PresenceComponentOptions<NoInfer<MotionParams>, FromKeys, ToKeys, InKeys>> & {
-    readonly resolveTarget?: TargetResolver;
-};
+export function createChoreographyPresenceComponent<MotionParams extends Record<string, MotionParam> = {}, Options extends CreateChoreographyOptions = CreateChoreographyOptions>(value: PresenceChoreographyMotion | PresenceChoreographyMotionFn<MotionParams>, options?: Options & ([Options extends unknown ? ('poseProps' extends keyof Options ? true : never) : never] extends [never] ? unknown : never)): ReturnType<typeof createPresenceComponent<MotionParams>>;
+
+// @public
+export type CreateChoreographyPresenceOptions<MotionParams extends Record<string, MotionParam> = {}, PoseProps extends NonNullable<PresenceComponentOptions<NoInfer<MotionParams>>['poseProps']> | readonly [] = readonly []> = PresenceComponentOptions<NoInfer<MotionParams>, PoseProps> & CreateChoreographyOptions;
 
 // @public
 export function createSequenceComponent<MotionParams extends Record<string, MotionParam> = {}>(steps: readonly ChoreographyMotion[] | SequenceMotionFn<Omit<MotionParams, keyof SequenceParams>>, options?: CreateSequenceOptions): MotionComponent<SequenceParams & Omit<MotionParams, keyof SequenceParams>>;

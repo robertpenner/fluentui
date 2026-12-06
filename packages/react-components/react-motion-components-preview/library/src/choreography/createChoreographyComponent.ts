@@ -4,6 +4,7 @@ import {
   type MotionComponent,
   type MotionParam,
   type PresenceComponentOptions,
+  type PresenceMotionFn,
 } from '@fluentui/react-motion';
 import { resolveChoreography } from './choreography';
 import type {
@@ -30,10 +31,11 @@ export function createChoreographyComponent<MotionParams extends Record<string, 
 ): MotionComponent<MotionParams> {
   return createMotionComponent<MotionParams>(params => {
     const choreography = typeof value === 'function' ? value(params) : value;
-    return resolveChoreography(choreography, {
-      rootElement: params.element,
-      resolveTarget: options?.resolveTarget,
-    });
+    const resolveOptions =
+      options?.resolveTarget !== undefined
+        ? { rootElement: params.element, resolveTarget: options.resolveTarget }
+        : { rootElement: params.element };
+    return resolveChoreography(choreography, resolveOptions);
   });
 }
 
@@ -45,28 +47,61 @@ export function createChoreographyComponent<MotionParams extends Record<string, 
  */
 export function createChoreographyPresenceComponent<
   MotionParams extends Record<string, MotionParam> = {},
-  FromKeys extends keyof MotionParams = never,
-  ToKeys extends keyof MotionParams = never,
-  InKeys extends keyof MotionParams = never,
+  const PoseProps extends
+    | NonNullable<PresenceComponentOptions<NoInfer<MotionParams>>['poseProps']>
+    | readonly [] = readonly [],
 >(
   value: PresenceChoreographyMotion | PresenceChoreographyMotionFn<MotionParams>,
-  options?: CreateChoreographyPresenceOptions<MotionParams, FromKeys, ToKeys, InKeys>,
-): ReturnType<typeof createPresenceComponent<MotionParams, FromKeys, ToKeys, InKeys>> {
-  const presenceOptions =
-    options?.poseProps !== undefined
-      ? ({ poseProps: options.poseProps } as PresenceComponentOptions<NoInfer<MotionParams>, FromKeys, ToKeys, InKeys>)
-      : undefined;
-
-  return createPresenceComponent<MotionParams, FromKeys, ToKeys, InKeys>(params => {
+  options: CreateChoreographyPresenceOptions<MotionParams, PoseProps>,
+): ReturnType<typeof createPresenceComponent<MotionParams, PoseProps>>;
+/**
+ * Creates a bidirectional presence motion component (with `.In` and `.Out` directional variants) from a
+ * `PresenceChoreographyMotion` POJO (`{ enter, exit }`) or a dynamic function returning one.
+ */
+export function createChoreographyPresenceComponent<
+  MotionParams extends Record<string, MotionParam> = {},
+  Options extends CreateChoreographyOptions = CreateChoreographyOptions,
+>(
+  value: PresenceChoreographyMotion | PresenceChoreographyMotionFn<MotionParams>,
+  options?: Options &
+    ([Options extends unknown ? ('poseProps' extends keyof Options ? true : never) : never] extends [never]
+      ? unknown
+      : never),
+): ReturnType<typeof createPresenceComponent<MotionParams>>;
+export function createChoreographyPresenceComponent<
+  MotionParams extends Record<string, MotionParam> = {},
+  const PoseProps extends
+    | NonNullable<PresenceComponentOptions<NoInfer<MotionParams>>['poseProps']>
+    | readonly [] = readonly [],
+>(
+  value: PresenceChoreographyMotion | PresenceChoreographyMotionFn<MotionParams>,
+  options?: CreateChoreographyOptions & { poseProps?: unknown },
+): ReturnType<typeof createPresenceComponent<MotionParams, PoseProps>> {
+  const presenceFn = (params: { element: HTMLElement } & MotionParams) => {
     const choreography = typeof value === 'function' ? value(params) : value;
-    const resolveOptions = {
-      rootElement: params.element,
-      resolveTarget: options?.resolveTarget,
-    };
+    const resolveOptions =
+      options?.resolveTarget !== undefined
+        ? { rootElement: params.element, resolveTarget: options.resolveTarget }
+        : { rootElement: params.element };
 
     return {
       enter: resolveChoreography(choreography.enter, resolveOptions),
       exit: resolveChoreography(choreography.exit, resolveOptions),
     };
-  }, presenceOptions);
+  };
+
+  if (options?.poseProps !== undefined) {
+    return (
+      createPresenceComponent as (
+        value: PresenceMotionFn<MotionParams>,
+        options: PresenceComponentOptions<MotionParams, PoseProps>,
+      ) => ReturnType<typeof createPresenceComponent<MotionParams, PoseProps>>
+    )(presenceFn, {
+      poseProps: options.poseProps,
+    } as PresenceComponentOptions<MotionParams, PoseProps>);
+  }
+
+  return createPresenceComponent<MotionParams>(presenceFn) as ReturnType<
+    typeof createPresenceComponent<MotionParams, PoseProps>
+  >;
 }

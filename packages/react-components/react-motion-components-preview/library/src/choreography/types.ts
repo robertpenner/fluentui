@@ -149,13 +149,10 @@ export type CreateChoreographyOptions = {
  */
 export type CreateChoreographyPresenceOptions<
   MotionParams extends Record<string, MotionParam> = {},
-  FromKeys extends keyof MotionParams = never,
-  ToKeys extends keyof MotionParams = never,
-  InKeys extends keyof MotionParams = never,
-> = Partial<PresenceComponentOptions<NoInfer<MotionParams>, FromKeys, ToKeys, InKeys>> & {
-  /** Custom target binder used when resolving string targets. */
-  readonly resolveTarget?: TargetResolver;
-};
+  PoseProps extends
+    | NonNullable<PresenceComponentOptions<NoInfer<MotionParams>>['poseProps']>
+    | readonly [] = readonly [],
+> = PresenceComponentOptions<NoInfer<MotionParams>, PoseProps> & CreateChoreographyOptions;
 
 /**
  * Primitive runtime parameters accepted by components created with `createStaggerComponent`.

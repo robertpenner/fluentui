@@ -286,6 +286,52 @@ describe('choreography and stagger component factories', () => {
         </CardScale.Out>,
       ];
       expect(typeChecks).toHaveLength(5);
+
+      const _rejectInvalidChoreographyOptions = (enabled: boolean) => {
+        type IncompatibleParams = {
+          duration?: number;
+          exitDuration?: string;
+        };
+        const incompatibleFn = ({ duration = 200, exitDuration }: { element: HTMLElement } & IncompatibleParams) => ({
+          enter: fadeIn({ duration }),
+          exit: fadeOut({ duration: exitDuration ? 100 : duration }),
+        });
+        // @ts-expect-error -- incompatible exitDuration type rejects any-typed poseProps
+        createChoreographyPresenceComponent(incompatibleFn, { poseProps: JSON.parse('[]') });
+
+        const namedIncompatibleOptions = { resolveTarget: () => null, poseProps: [] as const };
+        // @ts-expect-error -- named options with poseProps cannot fall back to legacy overload
+        createChoreographyPresenceComponent(incompatibleFn, namedIncompatibleOptions);
+
+        const unionOptions: { resolveTarget: () => null } | { poseProps: readonly [] } = enabled
+          ? { resolveTarget: () => null }
+          : { poseProps: [] as const };
+        // @ts-expect-error -- union options where one branch declares poseProps cannot fall back to legacy overload
+        createChoreographyPresenceComponent(incompatibleFn, unionOptions);
+
+        type ScaleParams = {
+          fromScale?: number;
+          toScale?: number;
+        };
+        const scaleFn = ({ fromScale = 0.9, toScale = 0.9 }: { element: HTMLElement } & ScaleParams) => ({
+          enter: scaleIn({ from: fromScale, duration: 200 }),
+          exit: scaleOut({ to: toScale, duration: 200 }),
+        });
+
+        // Positive control: unconditional options with the same callback and mapping compile cleanly.
+        const ValidScale = createChoreographyPresenceComponent(scaleFn, {
+          poseProps: [{ from: 'fromScale', to: 'toScale' }],
+        });
+
+        // @ts-expect-error -- conditional options cannot promise non-empty poseProps omissions
+        createChoreographyPresenceComponent(
+          scaleFn,
+          enabled ? { poseProps: [{ from: 'fromScale', to: 'toScale' }] } : undefined,
+        );
+
+        return ValidScale;
+      };
+      expect(typeof _rejectInvalidChoreographyOptions).toBe('function');
     });
   });
 
