@@ -226,6 +226,172 @@ lemma applyCoupledPoseNeutralsKernel_ensures(params: seq<ParamCell>, coupledGrou
   CoupledGroupsLength(params, coupledGroups, 0);
 }
 
+function isKeyOmitted(idx: int, omittedKeys: seq<int>): bool
+{
+  (exists key :: key in omittedKeys && (key == idx))
+}
+
+function omitMotionParamsKernel(params: seq<ParamCell>, omittedKeys: seq<int>): seq<ParamCell>
+{
+  var i_callbackSource8: seq<ParamCell> := params;
+  seq(|i_callbackSource8|, i_map requires 0 <= i_map < |i_callbackSource8| => var i_callbackIndex8: int := i_map; (var cell: ParamCell := i_callbackSource8[i_callbackIndex8]; (var idx: int := i_callbackIndex8; (if isKeyOmitted(idx, omittedKeys) then ParamCell.absent else cell))))
+}
+
+lemma omitMotionParamsKernel_ensures(params: seq<ParamCell>, omittedKeys: seq<int>)
+  ensures (|omitMotionParamsKernel(params, omittedKeys)| == |params|)
+{
+}
+
+function shouldOmitInSlot(idx: int, mappings: seq<CoupledAxisSpec>, slots: TimingSlotMap): bool
+{
+  var omittedPose := (exists axis :: axis in mappings && ((axis.toIdx == idx) || ((axis.inIdx >= 0) && (axis.inIdx == idx))));
+  (omittedPose || ((|mappings| > 0) && (((idx == slots.exitDurationIdx) || (idx == slots.exitEasingIdx)) || (idx == slots.exitDelayIdx))))
+}
+
+function shouldOmitOutSlot(idx: int, mappings: seq<CoupledAxisSpec>): bool
+{
+  (exists axis :: axis in mappings && ((axis.fromIdx == idx) || ((axis.inIdx >= 0) && (axis.inIdx == idx))))
+}
+
+function stripInParams(params: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, slots: TimingSlotMap): seq<ParamCell>
+{
+  var i_callbackSource11: seq<ParamCell> := params;
+  seq(|i_callbackSource11|, i_map requires 0 <= i_map < |i_callbackSource11| => var i_callbackIndex11: int := i_map; (var cell: ParamCell := i_callbackSource11[i_callbackIndex11]; (var idx: int := i_callbackIndex11; (if shouldOmitInSlot(idx, mappings, slots) then ParamCell.absent else cell))))
+}
+
+lemma stripInParams_ensures(params: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, slots: TimingSlotMap)
+  ensures (|stripInParams(params, mappings, slots)| == |params|)
+{
+}
+
+function stripOutParams(params: seq<ParamCell>, mappings: seq<CoupledAxisSpec>): seq<ParamCell>
+{
+  var i_callbackSource12: seq<ParamCell> := params;
+  seq(|i_callbackSource12|, i_map requires 0 <= i_map < |i_callbackSource12| => var i_callbackIndex12: int := i_map; (var cell: ParamCell := i_callbackSource12[i_callbackIndex12]; (var idx: int := i_callbackIndex12; (if shouldOmitOutSlot(idx, mappings) then ParamCell.absent else cell))))
+}
+
+lemma stripOutParams_ensures(params: seq<ParamCell>, mappings: seq<CoupledAxisSpec>)
+  ensures (|stripOutParams(params, mappings)| == |params|)
+{
+}
+
+function applyVariantLayerFrom(layers: seq<seq<ParamCell>>, current: seq<ParamCell>, coupledGroups: seq<seq<CoupledAxisSpec>>, layerIndex: int): seq<ParamCell>
+  requires (0 <= layerIndex)
+  requires (layerIndex <= |layers|)
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |current|))
+  decreases layerIndex
+{
+  if (layerIndex == 0) then
+    seq(|current|, i_map requires 0 <= i_map < |current| => var cell := current[i_map]; cell)
+  else
+    var merged := mergeParamObjects(layers[(layerIndex - 1)], current);
+    var next := applyCoupledPoseNeutralsKernel(merged, coupledGroups);
+    var remaining := (layerIndex - 1);
+    CoupledGroupsLength(merged, coupledGroups, 0);
+    applyVariantLayerFrom(layers, next, coupledGroups, remaining)
+}
+
+lemma applyVariantLayerFrom_ensures(layers: seq<seq<ParamCell>>, current: seq<ParamCell>, coupledGroups: seq<seq<CoupledAxisSpec>>, layerIndex: int)
+  requires (0 <= layerIndex)
+  requires (layerIndex <= |layers|)
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |current|))
+  ensures (|applyVariantLayerFrom(layers, current, coupledGroups, layerIndex)| == |current|)
+{
+  VariantLayerFromLength(layers, current, coupledGroups, layerIndex);
+}
+
+function applyVariantStackWithNeutrals(layers: seq<seq<ParamCell>>, runtimeParams: seq<ParamCell>, coupledGroups: seq<seq<CoupledAxisSpec>>): seq<ParamCell>
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))
+{
+  var initial := applyCoupledPoseNeutralsKernel(runtimeParams, coupledGroups);
+  CoupledGroupsLength(runtimeParams, coupledGroups, 0);
+  applyVariantLayerFrom(layers, initial, coupledGroups, |layers|)
+}
+
+lemma applyVariantStackWithNeutrals_ensures(layers: seq<seq<ParamCell>>, runtimeParams: seq<ParamCell>, coupledGroups: seq<seq<CoupledAxisSpec>>)
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))
+  ensures (|applyVariantStackWithNeutrals(layers, runtimeParams, coupledGroups)| == |runtimeParams|)
+{
+  VariantStackWithNeutralsLength(layers, runtimeParams, coupledGroups);
+}
+
+function runDirectionalIn(layers: seq<seq<ParamCell>>, runtimeParams: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, coupledGroups: seq<seq<CoupledAxisSpec>>, slots: TimingSlotMap): seq<ParamCell>
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))
+{
+  var stripped := stripInParams(runtimeParams, mappings, slots);
+  applyVariantStackWithNeutrals(layers, stripped, coupledGroups)
+}
+
+lemma runDirectionalIn_ensures(layers: seq<seq<ParamCell>>, runtimeParams: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, coupledGroups: seq<seq<CoupledAxisSpec>>, slots: TimingSlotMap)
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))
+  ensures (|runDirectionalIn(layers, runtimeParams, mappings, coupledGroups, slots)| == |runtimeParams|)
+{
+  DirectionalInLength(layers, runtimeParams, mappings, coupledGroups, slots);
+}
+
+function runDirectionalOut(layers: seq<seq<ParamCell>>, runtimeParams: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, coupledGroups: seq<seq<CoupledAxisSpec>>, slots: TimingSlotMap, optIn: bool): seq<ParamCell>
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))
+  requires (0 <= slots.durationIdx)
+  requires (slots.durationIdx < |runtimeParams|)
+  requires (0 <= slots.exitDurationIdx)
+  requires (slots.exitDurationIdx < |runtimeParams|)
+  requires (0 <= slots.easingIdx)
+  requires (slots.easingIdx < |runtimeParams|)
+  requires (0 <= slots.exitEasingIdx)
+  requires (slots.exitEasingIdx < |runtimeParams|)
+  requires (0 <= slots.delayIdx)
+  requires (slots.delayIdx < |runtimeParams|)
+  requires (0 <= slots.exitDelayIdx)
+  requires (slots.exitDelayIdx < |runtimeParams|)
+  requires (slots.exitDurationIdx != slots.exitEasingIdx)
+  requires (slots.exitDurationIdx != slots.exitDelayIdx)
+  requires (slots.exitEasingIdx != slots.exitDelayIdx)
+  requires (slots.exitDurationIdx != slots.durationIdx)
+  requires (slots.exitDurationIdx != slots.easingIdx)
+  requires (slots.exitDurationIdx != slots.delayIdx)
+  requires (slots.exitEasingIdx != slots.durationIdx)
+  requires (slots.exitEasingIdx != slots.easingIdx)
+  requires (slots.exitEasingIdx != slots.delayIdx)
+  requires (slots.exitDelayIdx != slots.durationIdx)
+  requires (slots.exitDelayIdx != slots.easingIdx)
+  requires (slots.exitDelayIdx != slots.delayIdx)
+{
+  var stripped := stripOutParams(runtimeParams, mappings);
+  var timed := normalizeOutTiming(stripped, slots, optIn);
+  applyVariantStackWithNeutrals(layers, timed, coupledGroups)
+}
+
+lemma runDirectionalOut_ensures(layers: seq<seq<ParamCell>>, runtimeParams: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, coupledGroups: seq<seq<CoupledAxisSpec>>, slots: TimingSlotMap, optIn: bool)
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))
+  requires (0 <= slots.durationIdx)
+  requires (slots.durationIdx < |runtimeParams|)
+  requires (0 <= slots.exitDurationIdx)
+  requires (slots.exitDurationIdx < |runtimeParams|)
+  requires (0 <= slots.easingIdx)
+  requires (slots.easingIdx < |runtimeParams|)
+  requires (0 <= slots.exitEasingIdx)
+  requires (slots.exitEasingIdx < |runtimeParams|)
+  requires (0 <= slots.delayIdx)
+  requires (slots.delayIdx < |runtimeParams|)
+  requires (0 <= slots.exitDelayIdx)
+  requires (slots.exitDelayIdx < |runtimeParams|)
+  requires (slots.exitDurationIdx != slots.exitEasingIdx)
+  requires (slots.exitDurationIdx != slots.exitDelayIdx)
+  requires (slots.exitEasingIdx != slots.exitDelayIdx)
+  requires (slots.exitDurationIdx != slots.durationIdx)
+  requires (slots.exitDurationIdx != slots.easingIdx)
+  requires (slots.exitDurationIdx != slots.delayIdx)
+  requires (slots.exitEasingIdx != slots.durationIdx)
+  requires (slots.exitEasingIdx != slots.easingIdx)
+  requires (slots.exitEasingIdx != slots.delayIdx)
+  requires (slots.exitDelayIdx != slots.durationIdx)
+  requires (slots.exitDelayIdx != slots.easingIdx)
+  requires (slots.exitDelayIdx != slots.delayIdx)
+  ensures (|runDirectionalOut(layers, runtimeParams, mappings, coupledGroups, slots, optIn)| == |runtimeParams|)
+{
+  DirectionalOutLength(layers, runtimeParams, mappings, coupledGroups, slots, optIn);
+}
+
 // --- Specification predicates ---
 
 ghost predicate ValidTimingSlots(n: int, slots: TimingSlotMap)
@@ -290,6 +456,61 @@ ghost predicate GroupEndpointHasVal(params: seq<ParamCell>, group: seq<CoupledAx
   exists a :: 0 <= a < |group| &&
     var k := endpointKey(group[a], ep);
     0 <= k < |params| && params[k].val?
+}
+
+ghost predicate ValidPoseMappings(n: int, mappings: seq<CoupledAxisSpec>)
+{
+  (forall a ::
+    0 <= a < |mappings| ==>
+      0 <= mappings[a].fromIdx < n &&
+      0 <= mappings[a].toIdx < n &&
+      (mappings[a].inIdx == -1 || 0 <= mappings[a].inIdx < n)) &&
+  (forall a, ep ::
+    0 <= a < |mappings| && 0 <= ep < 3 ==>
+      var k := endpointKey(mappings[a], ep);
+      (ep == 1 && k == -1) || (0 <= k < n)) &&
+  (forall a1, ep1, a2, ep2 ::
+    0 <= a1 < |mappings| &&
+    0 <= ep1 < 3 &&
+    0 <= a2 < |mappings| &&
+    0 <= ep2 < 3 &&
+    endpointKey(mappings[a1], ep1) >= 0 &&
+    endpointKey(mappings[a1], ep1) == endpointKey(mappings[a2], ep2) ==>
+      a1 == a2 && ep1 == ep2)
+}
+
+ghost predicate IsExitTimingSlot(idx: int, slots: TimingSlotMap)
+{
+  idx == slots.exitDurationIdx ||
+  idx == slots.exitEasingIdx ||
+  idx == slots.exitDelayIdx
+}
+
+ghost predicate IsOrdinaryTimingSlot(idx: int, slots: TimingSlotMap)
+{
+  idx == slots.durationIdx ||
+  idx == slots.easingIdx ||
+  idx == slots.delayIdx
+}
+
+ghost predicate PoseDisjointFromTiming(mappings: seq<CoupledAxisSpec>, slots: TimingSlotMap)
+{
+  forall a, ep ::
+    0 <= a < |mappings| && 0 <= ep < 3 ==>
+      var k := endpointKey(mappings[a], ep);
+      !IsOrdinaryTimingSlot(k, slots) && !IsExitTimingSlot(k, slots)
+}
+
+ghost predicate CoupledGroupsFromMappings(coupledGroups: seq<seq<CoupledAxisSpec>>, mappings: seq<CoupledAxisSpec>)
+{
+  forall g, a ::
+    0 <= g < |coupledGroups| && 0 <= a < |coupledGroups[g]| ==>
+      coupledGroups[g][a] in mappings
+}
+
+ghost predicate KeyInMappings(mappings: seq<CoupledAxisSpec>, idx: int)
+{
+  exists a, ep :: 0 <= a < |mappings| && 0 <= ep < 3 && endpointKey(mappings[a], ep) == idx
 }
 
 // --- Helper proof lemmas ---
@@ -914,4 +1135,633 @@ lemma WitnessCoupledVariantPrecedence()
   CoupledVariantPrecedence(variant, runtime, groups, 0, 2, 1);
   assert mergeParamObjects(variant, applyCoupledPoseNeutralsKernel(runtime, groups))[3] == undef;
 }
+
+// --- Directional stripping and pipeline laws ---
+
+lemma VariantLayerFromLength(layers: seq<seq<ParamCell>>, current: seq<ParamCell>, coupledGroups: seq<seq<CoupledAxisSpec>>, layerIndex: int)
+  requires 0 <= layerIndex <= |layers|
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |current|))
+  ensures |applyVariantLayerFrom(layers, current, coupledGroups, layerIndex)| == |current|
+  decreases layerIndex
+{
+  if layerIndex > 0 {
+    var merged := mergeParamObjects(layers[layerIndex - 1], current);
+    var next := applyCoupledPoseNeutralsKernel(merged, coupledGroups);
+    CoupledGroupsLength(merged, coupledGroups, 0);
+    VariantLayerFromLength(layers, next, coupledGroups, layerIndex - 1);
+  }
+}
+
+lemma VariantStackWithNeutralsLength(layers: seq<seq<ParamCell>>, runtimeParams: seq<ParamCell>, coupledGroups: seq<seq<CoupledAxisSpec>>)
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))
+  ensures |applyVariantStackWithNeutrals(layers, runtimeParams, coupledGroups)| == |runtimeParams|
+{
+  var initial := applyCoupledPoseNeutralsKernel(runtimeParams, coupledGroups);
+  CoupledGroupsLength(runtimeParams, coupledGroups, 0);
+  VariantLayerFromLength(layers, initial, coupledGroups, |layers|);
+}
+
+lemma DirectionalInLength(layers: seq<seq<ParamCell>>, runtimeParams: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, coupledGroups: seq<seq<CoupledAxisSpec>>, slots: TimingSlotMap)
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))
+  ensures |runDirectionalIn(layers, runtimeParams, mappings, coupledGroups, slots)| == |runtimeParams|
+{
+  var stripped := stripInParams(runtimeParams, mappings, slots);
+  VariantStackWithNeutralsLength(layers, stripped, coupledGroups);
+}
+
+lemma DirectionalOutLength(layers: seq<seq<ParamCell>>, runtimeParams: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, coupledGroups: seq<seq<CoupledAxisSpec>>, slots: TimingSlotMap, optIn: bool)
+  requires forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))
+  requires ValidTimingSlots(|runtimeParams|, slots)
+  ensures |runDirectionalOut(layers, runtimeParams, mappings, coupledGroups, slots, optIn)| == |runtimeParams|
+{
+  var stripped := stripOutParams(runtimeParams, mappings);
+  var timed := normalizeOutTiming(stripped, slots, optIn);
+  VariantStackWithNeutralsLength(layers, timed, coupledGroups);
+}
+
+lemma OmitMotionParamsExact(params: seq<ParamCell>, omittedKeys: seq<int>)
+  ensures |omitMotionParamsKernel(params, omittedKeys)| == |params|
+  ensures forall idx :: 0 <= idx < |params| ==>
+    omitMotionParamsKernel(params, omittedKeys)[idx] ==
+      (if idx in omittedKeys then absent else params[idx])
+  ensures omitMotionParamsKernel(omitMotionParamsKernel(params, omittedKeys), omittedKeys) ==
+    omitMotionParamsKernel(params, omittedKeys)
+{
+}
+
+lemma EmptyPosePropsPreservesAll(params: seq<ParamCell>, slots: TimingSlotMap)
+  requires ValidTimingSlots(|params|, slots)
+  ensures stripInParams(params, [], slots) == params
+  ensures stripOutParams(params, []) == params
+  ensures stripInParams(params, [], slots)[slots.exitDurationIdx] == params[slots.exitDurationIdx]
+  ensures stripInParams(params, [], slots)[slots.exitEasingIdx] == params[slots.exitEasingIdx]
+  ensures stripInParams(params, [], slots)[slots.exitDelayIdx] == params[slots.exitDelayIdx]
+{
+}
+
+lemma NonEmptyPosePropsInStrippingExact(params: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, slots: TimingSlotMap)
+  requires ValidTimingSlots(|params|, slots)
+  requires ValidPoseMappings(|params|, mappings)
+  requires PoseDisjointFromTiming(mappings, slots)
+  requires |mappings| > 0
+  ensures var res := stripInParams(params, mappings, slots);
+    |res| == |params| &&
+    res[slots.exitDurationIdx] == absent &&
+    res[slots.exitEasingIdx] == absent &&
+    res[slots.exitDelayIdx] == absent &&
+    res[slots.durationIdx] == params[slots.durationIdx] &&
+    res[slots.easingIdx] == params[slots.easingIdx] &&
+    res[slots.delayIdx] == params[slots.delayIdx] &&
+    (forall a :: 0 <= a < |mappings| ==>
+      res[mappings[a].toIdx] == absent &&
+      (mappings[a].inIdx >= 0 ==> res[mappings[a].inIdx] == absent) &&
+      res[mappings[a].fromIdx] == params[mappings[a].fromIdx]) &&
+    (forall idx :: 0 <= idx < |params| && !KeyInMappings(mappings, idx) && !IsExitTimingSlot(idx, slots) ==>
+      res[idx] == params[idx])
+{
+  var res := stripInParams(params, mappings, slots);
+  forall a | 0 <= a < |mappings|
+    ensures res[mappings[a].toIdx] == absent
+    ensures mappings[a].inIdx >= 0 ==> res[mappings[a].inIdx] == absent
+    ensures res[mappings[a].fromIdx] == params[mappings[a].fromIdx]
+  {
+    assert mappings[a] in mappings;
+    assert endpointKey(mappings[a], 0) == mappings[a].fromIdx;
+    assert endpointKey(mappings[a], 1) == mappings[a].inIdx;
+    assert endpointKey(mappings[a], 2) == mappings[a].toIdx;
+    if shouldOmitInSlot(mappings[a].fromIdx, mappings, slots) {
+      if exists axis :: axis in mappings && (axis.toIdx == mappings[a].fromIdx || (axis.inIdx >= 0 && axis.inIdx == mappings[a].fromIdx)) {
+        var axis :| axis in mappings && (axis.toIdx == mappings[a].fromIdx || (axis.inIdx >= 0 && axis.inIdx == mappings[a].fromIdx));
+        var b :| 0 <= b < |mappings| && mappings[b] == axis;
+        if axis.toIdx == mappings[a].fromIdx {
+          assert endpointKey(mappings[b], 2) == endpointKey(mappings[a], 0);
+        } else {
+          assert endpointKey(mappings[b], 1) == endpointKey(mappings[a], 0);
+        }
+      }
+    }
+  }
+  forall idx | 0 <= idx < |params| && !KeyInMappings(mappings, idx) && !IsExitTimingSlot(idx, slots)
+    ensures res[idx] == params[idx]
+  {
+    if shouldOmitInSlot(idx, mappings, slots) {
+      var axis :| axis in mappings && (axis.toIdx == idx || (axis.inIdx >= 0 && axis.inIdx == idx));
+      var b :| 0 <= b < |mappings| && mappings[b] == axis;
+      if axis.toIdx == idx {
+        assert endpointKey(mappings[b], 2) == idx;
+      } else {
+        assert endpointKey(mappings[b], 1) == idx;
+      }
+    }
+  }
+}
+
+lemma OutStrippingExact(params: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, slots: TimingSlotMap)
+  requires ValidTimingSlots(|params|, slots)
+  requires ValidPoseMappings(|params|, mappings)
+  requires PoseDisjointFromTiming(mappings, slots)
+  ensures var res := stripOutParams(params, mappings);
+    |res| == |params| &&
+    res[slots.durationIdx] == params[slots.durationIdx] &&
+    res[slots.exitDurationIdx] == params[slots.exitDurationIdx] &&
+    res[slots.easingIdx] == params[slots.easingIdx] &&
+    res[slots.exitEasingIdx] == params[slots.exitEasingIdx] &&
+    res[slots.delayIdx] == params[slots.delayIdx] &&
+    res[slots.exitDelayIdx] == params[slots.exitDelayIdx] &&
+    (forall a :: 0 <= a < |mappings| ==>
+      res[mappings[a].fromIdx] == absent &&
+      (mappings[a].inIdx >= 0 ==> res[mappings[a].inIdx] == absent) &&
+      res[mappings[a].toIdx] == params[mappings[a].toIdx]) &&
+    (forall idx :: 0 <= idx < |params| && !KeyInMappings(mappings, idx) ==>
+      res[idx] == params[idx])
+{
+  var res := stripOutParams(params, mappings);
+  forall a | 0 <= a < |mappings|
+    ensures res[mappings[a].fromIdx] == absent
+    ensures mappings[a].inIdx >= 0 ==> res[mappings[a].inIdx] == absent
+    ensures res[mappings[a].toIdx] == params[mappings[a].toIdx]
+  {
+    assert mappings[a] in mappings;
+    assert endpointKey(mappings[a], 0) == mappings[a].fromIdx;
+    assert endpointKey(mappings[a], 1) == mappings[a].inIdx;
+    assert endpointKey(mappings[a], 2) == mappings[a].toIdx;
+    if shouldOmitOutSlot(mappings[a].toIdx, mappings) {
+      var axis :| axis in mappings && (axis.fromIdx == mappings[a].toIdx || (axis.inIdx >= 0 && axis.inIdx == mappings[a].toIdx));
+      var b :| 0 <= b < |mappings| && mappings[b] == axis;
+      if axis.fromIdx == mappings[a].toIdx {
+        assert endpointKey(mappings[b], 0) == endpointKey(mappings[a], 2);
+      } else {
+        assert endpointKey(mappings[b], 1) == endpointKey(mappings[a], 2);
+      }
+    }
+  }
+  forall idx | 0 <= idx < |params| && !KeyInMappings(mappings, idx)
+    ensures res[idx] == params[idx]
+  {
+    if shouldOmitOutSlot(idx, mappings) {
+      var axis :| axis in mappings && (axis.fromIdx == idx || (axis.inIdx >= 0 && axis.inIdx == idx));
+      var b :| 0 <= b < |mappings| && mappings[b] == axis;
+      if axis.fromIdx == idx {
+        assert endpointKey(mappings[b], 0) == idx;
+      } else {
+        assert endpointKey(mappings[b], 1) == idx;
+      }
+    }
+  }
+}
+
+lemma DirectionalStrippingIdempotent(params: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, slots: TimingSlotMap)
+  ensures stripInParams(stripInParams(params, mappings, slots), mappings, slots) ==
+    stripInParams(params, mappings, slots)
+  ensures stripOutParams(stripOutParams(params, mappings), mappings) ==
+    stripOutParams(params, mappings)
+{
+}
+
+lemma StrippedCallerEndpointCannotActivateCoupledNeutrals(runtimeParams: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, coupledGroups: seq<seq<CoupledAxisSpec>>, slots: TimingSlotMap, optIn: bool, g: int, a: int)
+  requires ValidTimingSlots(|runtimeParams|, slots)
+  requires ValidCoupledGroups(|runtimeParams|, coupledGroups)
+  requires PoseDisjointFromTiming(mappings, slots)
+  requires CoupledGroupsFromMappings(coupledGroups, mappings)
+  requires 0 <= g < |coupledGroups|
+  requires 0 <= a < |coupledGroups[g]|
+  ensures var inRes := runDirectionalIn([], runtimeParams, mappings, coupledGroups, slots);
+    var outRes := runDirectionalOut([], runtimeParams, mappings, coupledGroups, slots, optIn);
+    |inRes| == |runtimeParams| &&
+    |outRes| == |runtimeParams| &&
+    inRes[endpointKey(coupledGroups[g][a], 2)] == absent &&
+    (endpointKey(coupledGroups[g][a], 1) >= 0 ==> inRes[endpointKey(coupledGroups[g][a], 1)] == absent) &&
+    outRes[endpointKey(coupledGroups[g][a], 0)] == absent &&
+    (endpointKey(coupledGroups[g][a], 1) >= 0 ==> outRes[endpointKey(coupledGroups[g][a], 1)] == absent)
+{
+  var strippedIn := stripInParams(runtimeParams, mappings, slots);
+  assert !GroupEndpointHasVal(strippedIn, coupledGroups[g], 2) by {
+    if GroupEndpointHasVal(strippedIn, coupledGroups[g], 2) {
+      var b :| 0 <= b < |coupledGroups[g]| &&
+        var k := endpointKey(coupledGroups[g][b], 2);
+        0 <= k < |strippedIn| && strippedIn[k].val?;
+      assert coupledGroups[g][b] in mappings;
+      assert shouldOmitInSlot(coupledGroups[g][b].toIdx, mappings, slots);
+    }
+  }
+  CoupledExactBehavior(strippedIn, coupledGroups, g, 2, a);
+  assert coupledGroups[g][a] in mappings;
+  assert shouldOmitInSlot(coupledGroups[g][a].toIdx, mappings, slots);
+  if coupledGroups[g][a].inIdx >= 0 {
+    assert !GroupEndpointHasVal(strippedIn, coupledGroups[g], 1) by {
+      if GroupEndpointHasVal(strippedIn, coupledGroups[g], 1) {
+        var b :| 0 <= b < |coupledGroups[g]| &&
+          var k := endpointKey(coupledGroups[g][b], 1);
+          0 <= k < |strippedIn| && strippedIn[k].val?;
+        assert coupledGroups[g][b] in mappings;
+        assert shouldOmitInSlot(coupledGroups[g][b].inIdx, mappings, slots);
+      }
+    }
+    CoupledExactBehavior(strippedIn, coupledGroups, g, 1, a);
+    assert shouldOmitInSlot(coupledGroups[g][a].inIdx, mappings, slots);
+  }
+
+  var strippedOut := stripOutParams(runtimeParams, mappings);
+  var timedOut := normalizeOutTiming(strippedOut, slots, optIn);
+  assert !GroupEndpointHasVal(timedOut, coupledGroups[g], 0) by {
+    if GroupEndpointHasVal(timedOut, coupledGroups[g], 0) {
+      var b :| 0 <= b < |coupledGroups[g]| &&
+        var k := endpointKey(coupledGroups[g][b], 0);
+        0 <= k < |timedOut| && timedOut[k].val?;
+      var k := coupledGroups[g][b].fromIdx;
+      assert coupledGroups[g][b] in mappings;
+      var mIdx :| 0 <= mIdx < |mappings| && mappings[mIdx] == coupledGroups[g][b];
+      assert endpointKey(mappings[mIdx], 0) == k;
+      assert !IsExitTimingSlot(k, slots);
+      assert timedOut[k] == strippedOut[k];
+      assert shouldOmitOutSlot(k, mappings);
+    }
+  }
+  CoupledExactBehavior(timedOut, coupledGroups, g, 0, a);
+  var kFrom := coupledGroups[g][a].fromIdx;
+  var mFrom :| 0 <= mFrom < |mappings| && mappings[mFrom] == coupledGroups[g][a];
+  assert endpointKey(mappings[mFrom], 0) == kFrom;
+  assert timedOut[kFrom] == strippedOut[kFrom];
+  assert shouldOmitOutSlot(kFrom, mappings);
+
+  if coupledGroups[g][a].inIdx >= 0 {
+    assert !GroupEndpointHasVal(timedOut, coupledGroups[g], 1) by {
+      if GroupEndpointHasVal(timedOut, coupledGroups[g], 1) {
+        var b :| 0 <= b < |coupledGroups[g]| &&
+          var k := endpointKey(coupledGroups[g][b], 1);
+          0 <= k < |timedOut| && timedOut[k].val?;
+        var k := coupledGroups[g][b].inIdx;
+        assert coupledGroups[g][b] in mappings;
+        var mIdx :| 0 <= mIdx < |mappings| && mappings[mIdx] == coupledGroups[g][b];
+        assert endpointKey(mappings[mIdx], 1) == k;
+        assert !IsExitTimingSlot(k, slots);
+        assert timedOut[k] == strippedOut[k];
+        assert shouldOmitOutSlot(k, mappings);
+      }
+    }
+    CoupledExactBehavior(timedOut, coupledGroups, g, 1, a);
+    var kIn := coupledGroups[g][a].inIdx;
+    assert endpointKey(mappings[mFrom], 1) == kIn;
+    assert timedOut[kIn] == strippedOut[kIn];
+    assert shouldOmitOutSlot(kIn, mappings);
+  }
+}
+
+lemma TimingSlotNotInCoupledGroups(mappings: seq<CoupledAxisSpec>, coupledGroups: seq<seq<CoupledAxisSpec>>, slots: TimingSlotMap, idx: int)
+  requires PoseDisjointFromTiming(mappings, slots)
+  requires CoupledGroupsFromMappings(coupledGroups, mappings)
+  requires IsExitTimingSlot(idx, slots) || IsOrdinaryTimingSlot(idx, slots)
+  ensures !KeyInAnyGroup(coupledGroups, idx)
+{
+  if KeyInAnyGroup(coupledGroups, idx) {
+    var cg :| 0 <= cg < |coupledGroups| && KeyInGroup(coupledGroups[cg], idx);
+    var ep :| 0 <= ep < 3 && KeyInGroupEndpoint(coupledGroups[cg], ep, idx);
+    var ca :| 0 <= ca < |coupledGroups[cg]| && endpointKey(coupledGroups[cg][ca], ep) == idx;
+    var mIdx :| 0 <= mIdx < |mappings| && mappings[mIdx] == coupledGroups[cg][ca];
+    assert endpointKey(mappings[mIdx], ep) == idx;
+  }
+}
+
+lemma SingleLayerVariantWithNeutralsUnfold(variantParams: seq<ParamCell>, runtimeParams: seq<ParamCell>, coupledGroups: seq<seq<CoupledAxisSpec>>)
+  requires |variantParams| == |runtimeParams|
+  ensures var inner := applyCoupledPoseNeutralsKernel(runtimeParams, coupledGroups);
+    |inner| == |runtimeParams| &&
+    applyVariantStackWithNeutrals([variantParams], runtimeParams, coupledGroups) ==
+      applyCoupledPoseNeutralsKernel(mergeParamObjects(variantParams, inner), coupledGroups)
+{
+  CoupledGroupsLength(runtimeParams, coupledGroups, 0);
+  var inner := applyCoupledPoseNeutralsKernel(runtimeParams, coupledGroups);
+  var merged := mergeParamObjects(variantParams, inner);
+  var next := applyCoupledPoseNeutralsKernel(merged, coupledGroups);
+  CoupledGroupsLength(merged, coupledGroups, 0);
+  assert applyVariantLayerFrom([variantParams], next, coupledGroups, 0) == next;
+}
+
+lemma MergeVariantStackSnoc(layers: seq<seq<ParamCell>>, lastLayer: seq<ParamCell>, runtimeParams: seq<ParamCell>)
+  requires |lastLayer| == |runtimeParams|
+  requires forall i: nat :: i < |layers| ==> |layers[i]| == |runtimeParams|
+  ensures mergeVariantStack(layers + [lastLayer], runtimeParams) == mergeVariantStack(layers, mergeParamObjects(lastLayer, runtimeParams))
+  decreases |layers|
+{
+  if |layers| == 0 {
+    assert layers + [lastLayer] == [lastLayer];
+    assert SafeSlice([lastLayer], 1, 1) == [];
+  } else {
+    var full := layers + [lastLayer];
+    assert SafeSlice(full, 1, |full|) == layers[1..] + [lastLayer];
+    assert SafeSlice(layers, 1, |layers|) == layers[1..];
+    MergeVariantStackSnoc(layers[1..], lastLayer, runtimeParams);
+  }
+}
+
+lemma EmptyCoupledVariantLayerEqualsMergeStack(layers: seq<seq<ParamCell>>, current: seq<ParamCell>, layerIndex: int)
+  requires 0 <= layerIndex <= |layers|
+  requires forall i: nat :: i < |layers| ==> |layers[i]| == |current|
+  ensures applyVariantLayerFrom(layers, current, [], layerIndex) == mergeVariantStack(layers[..layerIndex], current)
+  decreases layerIndex
+{
+  if layerIndex == 0 {
+    assert layers[..0] == [];
+  } else {
+    var prefix := layers[..layerIndex];
+    assert prefix == layers[..layerIndex - 1] + [layers[layerIndex - 1]];
+    var merged := mergeParamObjects(layers[layerIndex - 1], current);
+    assert applyCoupledPoseNeutralsKernel(merged, []) == merged;
+    EmptyCoupledVariantLayerEqualsMergeStack(layers, merged, layerIndex - 1);
+    MergeVariantStackSnoc(layers[..layerIndex - 1], layers[layerIndex - 1], current);
+  }
+}
+
+lemma StrippedCallerPropPreservesVariantDefault(variantParams: seq<ParamCell>, runtimeParams: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, coupledGroups: seq<seq<CoupledAxisSpec>>, slots: TimingSlotMap, optIn: bool, idx: int)
+  requires |variantParams| == |runtimeParams|
+  requires ValidTimingSlots(|runtimeParams|, slots)
+  requires ValidCoupledGroups(|runtimeParams|, coupledGroups)
+  requires PoseDisjointFromTiming(mappings, slots)
+  requires CoupledGroupsFromMappings(coupledGroups, mappings)
+  requires 0 <= idx < |runtimeParams|
+  requires !KeyInAnyGroup(coupledGroups, idx)
+  ensures var inRes := runDirectionalIn([variantParams], runtimeParams, mappings, coupledGroups, slots);
+    |inRes| == |runtimeParams| &&
+    (shouldOmitInSlot(idx, mappings, slots) ==> inRes[idx] == variantParams[idx])
+  ensures var outRes := runDirectionalOut([variantParams], runtimeParams, mappings, coupledGroups, slots, optIn);
+    |outRes| == |runtimeParams| &&
+    (shouldOmitOutSlot(idx, mappings) ==> outRes[idx] == variantParams[idx])
+{
+  DirectionalInLength([variantParams], runtimeParams, mappings, coupledGroups, slots);
+  DirectionalOutLength([variantParams], runtimeParams, mappings, coupledGroups, slots, optIn);
+  if shouldOmitInSlot(idx, mappings, slots) {
+    var strippedIn := stripInParams(runtimeParams, mappings, slots);
+    SingleLayerVariantWithNeutralsUnfold(variantParams, strippedIn, coupledGroups);
+    var innerIn := applyCoupledPoseNeutralsKernel(strippedIn, coupledGroups);
+    CoupledUnmappedKeyPreservation(strippedIn, coupledGroups, idx);
+    assert innerIn[idx] == absent;
+    var mergedIn := mergeParamObjects(variantParams, innerIn);
+    assert mergedIn[idx] == variantParams[idx];
+    CoupledUnmappedKeyPreservation(mergedIn, coupledGroups, idx);
+  }
+  if shouldOmitOutSlot(idx, mappings) {
+    var strippedOut := stripOutParams(runtimeParams, mappings);
+    var timedOut := normalizeOutTiming(strippedOut, slots, optIn);
+    SingleLayerVariantWithNeutralsUnfold(variantParams, timedOut, coupledGroups);
+    var axis :| axis in mappings && (axis.fromIdx == idx || (axis.inIdx >= 0 && axis.inIdx == idx));
+    var mIdx :| 0 <= mIdx < |mappings| && mappings[mIdx] == axis;
+    if axis.fromIdx == idx {
+      assert endpointKey(mappings[mIdx], 0) == idx;
+    } else {
+      assert endpointKey(mappings[mIdx], 1) == idx;
+    }
+    assert !IsExitTimingSlot(idx, slots);
+    assert timedOut[idx] == strippedOut[idx];
+    assert timedOut[idx] == absent;
+    var innerOut := applyCoupledPoseNeutralsKernel(timedOut, coupledGroups);
+    CoupledUnmappedKeyPreservation(timedOut, coupledGroups, idx);
+    var mergedOut := mergeParamObjects(variantParams, innerOut);
+    assert mergedOut[idx] == variantParams[idx];
+    CoupledUnmappedKeyPreservation(mergedOut, coupledGroups, idx);
+  }
+}
+
+lemma DirectionalOutPipelineTimingAndPose(variantParams: seq<ParamCell>, runtimeParams: seq<ParamCell>, mappings: seq<CoupledAxisSpec>, coupledGroups: seq<seq<CoupledAxisSpec>>, slots: TimingSlotMap, g: int, a: int)
+  requires |variantParams| == |runtimeParams|
+  requires ValidTimingSlots(|runtimeParams|, slots)
+  requires ValidPoseMappings(|runtimeParams|, mappings)
+  requires ValidCoupledGroups(|runtimeParams|, coupledGroups)
+  requires PoseDisjointFromTiming(mappings, slots)
+  requires CoupledGroupsFromMappings(coupledGroups, mappings)
+  requires 0 <= g < |coupledGroups|
+  requires 0 <= a < |coupledGroups[g]|
+  ensures var res := runDirectionalOut([variantParams], runtimeParams, mappings, coupledGroups, slots, true);
+    |res| == |runtimeParams| &&
+    res[slots.exitDurationIdx] == mergeCell(variantParams[slots.exitDurationIdx], normalizeTimingCell(runtimeParams[slots.durationIdx], runtimeParams[slots.exitDurationIdx], true)) &&
+    res[slots.exitEasingIdx] == mergeCell(variantParams[slots.exitEasingIdx], normalizeTimingCell(runtimeParams[slots.easingIdx], runtimeParams[slots.exitEasingIdx], true)) &&
+    res[slots.exitDelayIdx] == mergeCell(variantParams[slots.exitDelayIdx], normalizeTimingCell(runtimeParams[slots.delayIdx], runtimeParams[slots.exitDelayIdx], true)) &&
+    var kTo := endpointKey(coupledGroups[g][a], 2);
+    (GroupEndpointHasVal(runtimeParams, coupledGroups[g], 2) &&
+      !runtimeParams[kTo].val? &&
+      coupledGroups[g][a].neutral.val? ==>
+        res[kTo] == coupledGroups[g][a].neutral)
+{
+  OutStrippingExact(runtimeParams, mappings, slots);
+  var strippedOut := stripOutParams(runtimeParams, mappings);
+  var timedOut := normalizeOutTiming(strippedOut, slots, true);
+  SingleLayerVariantWithNeutralsUnfold(variantParams, timedOut, coupledGroups);
+  TimingSlotNotInCoupledGroups(mappings, coupledGroups, slots, slots.exitDurationIdx);
+  TimingSlotNotInCoupledGroups(mappings, coupledGroups, slots, slots.exitEasingIdx);
+  TimingSlotNotInCoupledGroups(mappings, coupledGroups, slots, slots.exitDelayIdx);
+  var inner := applyCoupledPoseNeutralsKernel(timedOut, coupledGroups);
+  CoupledUnmappedKeyPreservation(timedOut, coupledGroups, slots.exitDurationIdx);
+  CoupledUnmappedKeyPreservation(timedOut, coupledGroups, slots.exitEasingIdx);
+  CoupledUnmappedKeyPreservation(timedOut, coupledGroups, slots.exitDelayIdx);
+  var merged := mergeParamObjects(variantParams, inner);
+  CoupledUnmappedKeyPreservation(merged, coupledGroups, slots.exitDurationIdx);
+  CoupledUnmappedKeyPreservation(merged, coupledGroups, slots.exitEasingIdx);
+  CoupledUnmappedKeyPreservation(merged, coupledGroups, slots.exitDelayIdx);
+
+  var kTo := coupledGroups[g][a].toIdx;
+  var mTo :| 0 <= mTo < |mappings| && mappings[mTo] == coupledGroups[g][a];
+  assert endpointKey(mappings[mTo], 2) == kTo;
+  assert timedOut[kTo] == runtimeParams[kTo];
+  if GroupEndpointHasVal(runtimeParams, coupledGroups[g], 2) &&
+     !runtimeParams[kTo].val? &&
+     coupledGroups[g][a].neutral.val? {
+    var b :| 0 <= b < |coupledGroups[g]| &&
+      var kb := endpointKey(coupledGroups[g][b], 2);
+      0 <= kb < |runtimeParams| && runtimeParams[kb].val?;
+    var mB :| 0 <= mB < |mappings| && mappings[mB] == coupledGroups[g][b];
+    assert endpointKey(mappings[mB], 2) == coupledGroups[g][b].toIdx;
+    assert timedOut[coupledGroups[g][b].toIdx] == runtimeParams[coupledGroups[g][b].toIdx];
+    assert GroupEndpointHasVal(timedOut, coupledGroups[g], 2);
+    CoupledExactBehavior(timedOut, coupledGroups, g, 2, a);
+    assert inner[kTo] == coupledGroups[g][a].neutral;
+    assert merged[kTo] == coupledGroups[g][a].neutral;
+    CoupledExplicitValuePreservation(merged, coupledGroups, kTo);
+  }
+}
+
+lemma InnerVariantEndpointOverridesOuterSiblingDefault(outerVariant: seq<ParamCell>, innerVariant: seq<ParamCell>, runtimeParams: seq<ParamCell>, coupledGroups: seq<seq<CoupledAxisSpec>>, g: int, ep: int, a1: int, a2: int)
+  requires |outerVariant| == |runtimeParams|
+  requires |innerVariant| == |runtimeParams|
+  requires ValidCoupledGroups(|runtimeParams|, coupledGroups)
+  requires 0 <= g < |coupledGroups|
+  requires 0 <= ep < 3
+  requires 0 <= a1 < |coupledGroups[g]|
+  requires 0 <= a2 < |coupledGroups[g]|
+  requires a1 != a2
+  requires 0 <= endpointKey(coupledGroups[g][a1], ep) < |runtimeParams|
+  requires 0 <= endpointKey(coupledGroups[g][a2], ep) < |runtimeParams|
+  requires !GroupEndpointHasVal(runtimeParams, coupledGroups[g], ep)
+  requires runtimeParams[endpointKey(coupledGroups[g][a1], ep)] == absent
+  requires innerVariant[endpointKey(coupledGroups[g][a1], ep)].val?
+  requires !innerVariant[endpointKey(coupledGroups[g][a2], ep)].val?
+  requires outerVariant[endpointKey(coupledGroups[g][a2], ep)].val?
+  requires coupledGroups[g][a2].neutral.val?
+  ensures var res := applyVariantStackWithNeutrals([outerVariant, innerVariant], runtimeParams, coupledGroups);
+    |res| == |runtimeParams| &&
+    res[endpointKey(coupledGroups[g][a2], ep)] == coupledGroups[g][a2].neutral
+{
+  var layers := [outerVariant, innerVariant];
+  var k1 := endpointKey(coupledGroups[g][a1], ep);
+  var k2 := endpointKey(coupledGroups[g][a2], ep);
+  CoupledGroupsLength(runtimeParams, coupledGroups, 0);
+  var step0 := applyCoupledPoseNeutralsKernel(runtimeParams, coupledGroups);
+  CoupledExactBehavior(runtimeParams, coupledGroups, g, ep, a1);
+  CoupledExactBehavior(runtimeParams, coupledGroups, g, ep, a2);
+  assert step0[k1] == absent;
+  assert !step0[k2].val?;
+  var merged1 := mergeParamObjects(innerVariant, step0);
+  assert merged1[k1] == innerVariant[k1];
+  assert merged1[k1].val?;
+  assert GroupEndpointHasVal(merged1, coupledGroups[g], ep);
+  assert !merged1[k2].val?;
+  CoupledGroupsLength(merged1, coupledGroups, 0);
+  var step1 := applyCoupledPoseNeutralsKernel(merged1, coupledGroups);
+  assert applyVariantLayerFrom(layers, step0, coupledGroups, 2) == applyVariantLayerFrom(layers, step1, coupledGroups, 1);
+  CoupledExactBehavior(merged1, coupledGroups, g, ep, a2);
+  assert step1[k2] == coupledGroups[g][a2].neutral;
+  var merged2 := mergeParamObjects(outerVariant, step1);
+  assert merged2[k2] == coupledGroups[g][a2].neutral;
+  CoupledGroupsLength(merged2, coupledGroups, 0);
+  var step2 := applyCoupledPoseNeutralsKernel(merged2, coupledGroups);
+  assert applyVariantLayerFrom(layers, step1, coupledGroups, 1) == applyVariantLayerFrom(layers, step2, coupledGroups, 0);
+  assert applyVariantLayerFrom(layers, step2, coupledGroups, 0) == step2;
+  CoupledExplicitValuePreservation(merged2, coupledGroups, k2);
+}
+
+lemma LegacyDirectionalOutTimingIdentity(layers: seq<seq<ParamCell>>, runtimeParams: seq<ParamCell>, slots: TimingSlotMap)
+  requires forall i: nat :: i < |layers| ==> |layers[i]| == |runtimeParams|
+  requires ValidTimingSlots(|runtimeParams|, slots)
+  ensures runDirectionalOut(layers, runtimeParams, [], [], slots, false) == mergeVariantStack(layers, runtimeParams)
+{
+  assert stripOutParams(runtimeParams, []) == runtimeParams;
+  LegacyTimingIdentity(runtimeParams, slots);
+  assert normalizeOutTiming(runtimeParams, slots, false) == runtimeParams;
+  assert applyCoupledPoseNeutralsKernel(runtimeParams, []) == runtimeParams;
+  EmptyCoupledVariantLayerEqualsMergeStack(layers, runtimeParams, |layers|);
+  assert layers[..|layers|] == layers;
+}
+
+// --- Non-vacuity witnesses for directional stripping and pipeline laws ---
+
+lemma WitnessVariantLayerFromLength()
+{
+  VariantLayerFromLength([[val(1)]], [absent], [], 1);
+}
+
+lemma WitnessVariantStackWithNeutralsLength()
+{
+  VariantStackWithNeutralsLength([[val(1)]], [absent], []);
+}
+
+lemma WitnessDirectionalInLength()
+{
+  var slots := TimingSlotMap(0, 1, 2, 3, 4, 5);
+  var params := [val(100), absent, val(1), absent, val(0), absent];
+  DirectionalInLength([params], params, [], [], slots);
+}
+
+lemma WitnessDirectionalOutLength()
+{
+  var slots := TimingSlotMap(0, 1, 2, 3, 4, 5);
+  var params := [val(100), absent, val(1), absent, val(0), absent];
+  DirectionalOutLength([params], params, [], [], slots, true);
+}
+
+lemma WitnessEmptyPosePropsPreservesAll()
+{
+  var slots := TimingSlotMap(0, 1, 2, 3, 4, 5);
+  var params := [val(100), val(200), val(1), val(2), val(10), val(20)];
+  EmptyPosePropsPreservesAll(params, slots);
+  assert stripInParams(params, [], slots)[1] == val(200);
+}
+
+lemma WitnessNonEmptyPosePropsInStrippingExact()
+{
+  var slots := TimingSlotMap(0, 1, 2, 3, 4, 5);
+  var mappings := [CoupledAxisSpec(6, 7, 8, absent)];
+  var params := [val(100), val(200), val(1), val(2), val(10), val(20), val(30), val(40), val(50), val(99)];
+  NonEmptyPosePropsInStrippingExact(params, mappings, slots);
+  assert stripInParams(params, mappings, slots)[1] == absent;
+  assert stripInParams(params, mappings, slots)[6] == val(30);
+  assert stripInParams(params, mappings, slots)[7] == absent;
+  assert stripInParams(params, mappings, slots)[8] == absent;
+  assert stripInParams(params, mappings, slots)[9] == val(99);
+}
+
+lemma WitnessOutStrippingExact()
+{
+  var slots := TimingSlotMap(0, 1, 2, 3, 4, 5);
+  var mappings := [CoupledAxisSpec(6, 7, 8, absent)];
+  var params := [val(100), val(200), val(1), val(2), val(10), val(20), val(30), val(40), val(50), val(99)];
+  OutStrippingExact(params, mappings, slots);
+  assert stripOutParams(params, mappings)[1] == val(200);
+  assert stripOutParams(params, mappings)[6] == absent;
+  assert stripOutParams(params, mappings)[7] == absent;
+  assert stripOutParams(params, mappings)[8] == val(50);
+  assert stripOutParams(params, mappings)[9] == val(99);
+}
+
+lemma WitnessStrippedCallerEndpointCannotActivateCoupledNeutrals()
+{
+  var slots := TimingSlotMap(0, 1, 2, 3, 4, 5);
+  var ax0 := CoupledAxisSpec(6, -1, 8, val(0));
+  var ax1 := CoupledAxisSpec(7, -1, 9, val(0));
+  var mappings := [ax0, ax1];
+  var groups := [[ax0, ax1]];
+  var runtime := [absent, absent, absent, absent, absent, absent, val(10), absent, val(20), absent];
+  StrippedCallerEndpointCannotActivateCoupledNeutrals(runtime, mappings, groups, slots, true, 0, 1);
+  assert runDirectionalIn([], runtime, mappings, groups, slots)[9] == absent;
+  assert runDirectionalOut([], runtime, mappings, groups, slots, true)[7] == absent;
+}
+
+lemma WitnessStrippedCallerPropPreservesVariantDefault()
+{
+  var slots := TimingSlotMap(0, 1, 2, 3, 4, 5);
+  var ax := CoupledAxisSpec(6, 7, 8, absent);
+  var mappings := [ax];
+  var variant := [val(100), val(200), val(1), val(2), val(10), val(20), val(30), val(40), val(50)];
+  var runtime := [absent, val(999), absent, absent, absent, absent, val(777), val(888), val(666)];
+  StrippedCallerPropPreservesVariantDefault(variant, runtime, mappings, [], slots, true, 1);
+  assert runDirectionalIn([variant], runtime, mappings, [], slots)[1] == val(200);
+  StrippedCallerPropPreservesVariantDefault(variant, runtime, mappings, [], slots, true, 6);
+  assert runDirectionalOut([variant], runtime, mappings, [], slots, true)[6] == val(30);
+}
+
+lemma WitnessDirectionalOutPipelineTimingAndPose()
+{
+  var slots := TimingSlotMap(0, 1, 2, 3, 4, 5);
+  var ax0 := CoupledAxisSpec(6, -1, 8, val(0));
+  var ax1 := CoupledAxisSpec(7, -1, 9, val(0));
+  var mappings := [ax0, ax1];
+  var groups := [[ax0, ax1]];
+  var variant := [val(100), val(200), val(1), val(2), val(10), val(20), val(30), val(40), val(50), val(60)];
+  var runtime := [val(500), absent, absent, absent, absent, absent, val(999), absent, val(80), absent];
+  DirectionalOutPipelineTimingAndPose(variant, runtime, mappings, groups, slots, 0, 1);
+  var res := runDirectionalOut([variant], runtime, mappings, groups, slots, true);
+  assert res[1] == val(500);
+  assert endpointKey(groups[0][0], 2) == 8 && runtime[8].val?;
+  assert GroupEndpointHasVal(runtime, groups[0], 2);
+  assert res[9] == val(0);
+}
+
+lemma WitnessInnerVariantEndpointOverridesOuterSiblingDefault()
+{
+  var ax0 := CoupledAxisSpec(0, -1, 2, val(0));
+  var ax1 := CoupledAxisSpec(1, -1, 3, val(0));
+  var groups := [[ax0, ax1]];
+  var outerVariant := [absent, val(24), absent, absent];
+  var innerVariant := [val(12), absent, absent, absent];
+  var runtime := [absent, absent, absent, absent];
+  InnerVariantEndpointOverridesOuterSiblingDefault(outerVariant, innerVariant, runtime, groups, 0, 0, 0, 1);
+  assert applyVariantStackWithNeutrals([outerVariant, innerVariant], runtime, groups)[1] == val(0);
+}
+
+lemma WitnessLegacyDirectionalOutTimingIdentity()
+{
+  var slots := TimingSlotMap(0, 1, 2, 3, 4, 5);
+  var variant := [val(150), absent, val(1), absent, val(0), absent];
+  var runtime := [val(100), absent, val(2), absent, val(10), absent];
+  LegacyDirectionalOutTimingIdentity([variant], runtime, slots);
+  assert runDirectionalOut([variant], runtime, [], [], slots, false)[1] == absent;
+}
+
 

@@ -3,7 +3,17 @@
   "source": "presenceParamsKernels.ts",
   "regenScript": "cd packages/react-components/react-motion/library/formal && lsc regen --backend=dafny --time-limit=15 --extra-flags=--cores=2 presenceParamsKernels.ts",
   "domain": "structural",
-  "verifiedCount": 94,
+  "verifiedCount": 162,
+  "proofEdits": [
+    {
+      "before": "    applyVariantLayerFrom(layers, next, coupledGroups, remaining)\n",
+      "after": "    CoupledGroupsLength(merged, coupledGroups, 0);\n    applyVariantLayerFrom(layers, next, coupledGroups, remaining)\n"
+    },
+    {
+      "before": "  var initial := applyCoupledPoseNeutralsKernel(runtimeParams, coupledGroups);\n  applyVariantLayerFrom(layers, initial, coupledGroups, |layers|)\n",
+      "after": "  var initial := applyCoupledPoseNeutralsKernel(runtimeParams, coupledGroups);\n  CoupledGroupsLength(runtimeParams, coupledGroups, 0);\n  applyVariantLayerFrom(layers, initial, coupledGroups, |layers|)\n"
+    }
+  ],
   "functions": {
     "mergeCell": {
       "parameters": [],
@@ -82,6 +92,82 @@
     "applyCoupledPoseNeutralsKernel": {
       "parameters": [],
       "ensures": ["(|applyCoupledPoseNeutralsKernel(params, coupledGroups)| == |params|)"]
+    },
+    "isKeyOmitted": {
+      "parameters": [],
+      "ensures": []
+    },
+    "omitMotionParamsKernel": {
+      "parameters": [],
+      "ensures": ["(|omitMotionParamsKernel(params, omittedKeys)| == |params|)"]
+    },
+    "shouldOmitInSlot": {
+      "parameters": [],
+      "ensures": []
+    },
+    "shouldOmitOutSlot": {
+      "parameters": [],
+      "ensures": []
+    },
+    "stripInParams": {
+      "parameters": [],
+      "ensures": ["(|stripInParams(params, mappings, slots)| == |params|)"]
+    },
+    "stripOutParams": {
+      "parameters": [],
+      "ensures": ["(|stripOutParams(params, mappings)| == |params|)"]
+    },
+    "applyVariantLayerFrom": {
+      "parameters": [],
+      "requires": [
+        "(0 <= layerIndex)",
+        "(layerIndex <= |layers|)",
+        "forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |current|))"
+      ],
+      "ensures": ["(|applyVariantLayerFrom(layers, current, coupledGroups, layerIndex)| == |current|)"]
+    },
+    "applyVariantStackWithNeutrals": {
+      "parameters": [],
+      "requires": ["forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))"],
+      "ensures": ["(|applyVariantStackWithNeutrals(layers, runtimeParams, coupledGroups)| == |runtimeParams|)"]
+    },
+    "runDirectionalIn": {
+      "parameters": [],
+      "requires": ["forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))"],
+      "ensures": ["(|runDirectionalIn(layers, runtimeParams, mappings, coupledGroups, slots)| == |runtimeParams|)"]
+    },
+    "runDirectionalOut": {
+      "parameters": [],
+      "requires": [
+        "forall i: nat :: ((i < |layers|) ==> (|layers[i]| == |runtimeParams|))",
+        "(0 <= slots.durationIdx)",
+        "(slots.durationIdx < |runtimeParams|)",
+        "(0 <= slots.exitDurationIdx)",
+        "(slots.exitDurationIdx < |runtimeParams|)",
+        "(0 <= slots.easingIdx)",
+        "(slots.easingIdx < |runtimeParams|)",
+        "(0 <= slots.exitEasingIdx)",
+        "(slots.exitEasingIdx < |runtimeParams|)",
+        "(0 <= slots.delayIdx)",
+        "(slots.delayIdx < |runtimeParams|)",
+        "(0 <= slots.exitDelayIdx)",
+        "(slots.exitDelayIdx < |runtimeParams|)",
+        "(slots.exitDurationIdx != slots.exitEasingIdx)",
+        "(slots.exitDurationIdx != slots.exitDelayIdx)",
+        "(slots.exitEasingIdx != slots.exitDelayIdx)",
+        "(slots.exitDurationIdx != slots.durationIdx)",
+        "(slots.exitDurationIdx != slots.easingIdx)",
+        "(slots.exitDurationIdx != slots.delayIdx)",
+        "(slots.exitEasingIdx != slots.durationIdx)",
+        "(slots.exitEasingIdx != slots.easingIdx)",
+        "(slots.exitEasingIdx != slots.delayIdx)",
+        "(slots.exitDelayIdx != slots.durationIdx)",
+        "(slots.exitDelayIdx != slots.easingIdx)",
+        "(slots.exitDelayIdx != slots.delayIdx)"
+      ],
+      "ensures": [
+        "(|runDirectionalOut(layers, runtimeParams, mappings, coupledGroups, slots, optIn)| == |runtimeParams|)"
+      ]
     }
   },
   "generatedHelpers": ["CallbackIndices", "NormalizeSliceIndex", "SafeSlice"],
@@ -91,7 +177,13 @@
     "KeyInGroupEndpoint",
     "KeyInGroup",
     "KeyInAnyGroup",
-    "GroupEndpointHasVal"
+    "GroupEndpointHasVal",
+    "ValidPoseMappings",
+    "IsExitTimingSlot",
+    "IsOrdinaryTimingSlot",
+    "PoseDisjointFromTiming",
+    "CoupledGroupsFromMappings",
+    "KeyInMappings"
   ],
   "proofLemmas": [
     "FillAxisUnmappedUnchanged",
@@ -103,7 +195,11 @@
     "GroupsFromPreservesVal",
     "GroupsFromUnmappedUnchanged",
     "EndpointActiveEquiv",
-    "GroupsFromExactCell"
+    "GroupsFromExactCell",
+    "TimingSlotNotInCoupledGroups",
+    "SingleLayerVariantWithNeutralsUnfold",
+    "MergeVariantStackSnoc",
+    "EmptyCoupledVariantLayerEqualsMergeStack"
   ],
   "laws": [
     "GroupEndpointActiveSpec",
@@ -122,7 +218,21 @@
     "CoupledGroupIsolation",
     "CoupledEndpointIsolation",
     "CoupledNeutralFillIdempotent",
-    "CoupledVariantPrecedence"
+    "CoupledVariantPrecedence",
+    "VariantLayerFromLength",
+    "VariantStackWithNeutralsLength",
+    "DirectionalInLength",
+    "DirectionalOutLength",
+    "OmitMotionParamsExact",
+    "EmptyPosePropsPreservesAll",
+    "NonEmptyPosePropsInStrippingExact",
+    "OutStrippingExact",
+    "DirectionalStrippingIdempotent",
+    "StrippedCallerEndpointCannotActivateCoupledNeutrals",
+    "StrippedCallerPropPreservesVariantDefault",
+    "DirectionalOutPipelineTimingAndPose",
+    "InnerVariantEndpointOverridesOuterSiblingDefault",
+    "LegacyDirectionalOutTimingIdentity"
   ],
   "witnesses": {
     "FillAxisPreservesVal": "WitnessFillAxisPreservesVal",
@@ -140,7 +250,19 @@
     "CoupledGroupIsolation": "WitnessCoupledGroupIsolation",
     "CoupledEndpointIsolation": "WitnessCoupledEndpointIsolation",
     "CoupledNeutralFillIdempotent": "WitnessCoupledNeutralFillIdempotent",
-    "CoupledVariantPrecedence": "WitnessCoupledVariantPrecedence"
+    "CoupledVariantPrecedence": "WitnessCoupledVariantPrecedence",
+    "VariantLayerFromLength": "WitnessVariantLayerFromLength",
+    "VariantStackWithNeutralsLength": "WitnessVariantStackWithNeutralsLength",
+    "DirectionalInLength": "WitnessDirectionalInLength",
+    "DirectionalOutLength": "WitnessDirectionalOutLength",
+    "EmptyPosePropsPreservesAll": "WitnessEmptyPosePropsPreservesAll",
+    "NonEmptyPosePropsInStrippingExact": "WitnessNonEmptyPosePropsInStrippingExact",
+    "OutStrippingExact": "WitnessOutStrippingExact",
+    "StrippedCallerEndpointCannotActivateCoupledNeutrals": "WitnessStrippedCallerEndpointCannotActivateCoupledNeutrals",
+    "StrippedCallerPropPreservesVariantDefault": "WitnessStrippedCallerPropPreservesVariantDefault",
+    "DirectionalOutPipelineTimingAndPose": "WitnessDirectionalOutPipelineTimingAndPose",
+    "InnerVariantEndpointOverridesOuterSiblingDefault": "WitnessInnerVariantEndpointOverridesOuterSiblingDefault",
+    "LegacyDirectionalOutTimingIdentity": "WitnessLegacyDirectionalOutTimingIdentity"
   },
   "defects": [
     {
@@ -178,6 +300,48 @@
       "before": "return group.some(axis => {\n    const key = endpointKey(axis, ep);\n    return key >= 0 && key < params.length && params[key].kind === 'val';\n  });",
       "after": "return false;",
       "expectFailing": ["GroupEndpointActiveSpec"]
+    },
+    {
+      "name": "empty poseProps still strips exit timing on .In",
+      "before": "if (mappings.length > 0) {\n    return idx === slots.exitDurationIdx || idx === slots.exitEasingIdx || idx === slots.exitDelayIdx;\n  }",
+      "after": "if (true) {\n    return idx === slots.exitDurationIdx || idx === slots.exitEasingIdx || idx === slots.exitDelayIdx;\n  }",
+      "expectFailing": ["EmptyPosePropsPreservesAll"]
+    },
+    {
+      "name": "directional .In strips active from key instead of opposite to key",
+      "before": "const omittedPose = mappings.some(axis => axis.toIdx === idx || (axis.inIdx >= 0 && axis.inIdx === idx));",
+      "after": "const omittedPose = mappings.some(axis => axis.fromIdx === idx || (axis.inIdx >= 0 && axis.inIdx === idx));",
+      "expectFailing": ["NonEmptyPosePropsInStrippingExact"]
+    },
+    {
+      "name": "directional .In sets stripped keys to undefined instead of absent, masking variant defaults",
+      "before": "return params.map((cell, idx) => (shouldOmitInSlot(idx, mappings, slots) ? { kind: 'absent' } : cell));",
+      "after": "return params.map((cell, idx) => (shouldOmitInSlot(idx, mappings, slots) ? { kind: 'undef' } : cell));",
+      "expectFailing": ["StrippedCallerPropPreservesVariantDefault"]
+    },
+    {
+      "name": "directional .In omits runtime stripping before coupled neutral fill",
+      "before": "const stripped = stripInParams(runtimeParams, mappings, slots);\n  return applyVariantStackWithNeutrals(layers, stripped, coupledGroups);",
+      "after": "return applyVariantStackWithNeutrals(layers, runtimeParams, coupledGroups);",
+      "expectFailing": ["StrippedCallerEndpointCannotActivateCoupledNeutrals"]
+    },
+    {
+      "name": "omitMotionParams helper ignores omittedKeys (isKeyOmitted returns false)",
+      "before": "return omittedKeys.some(key => key === idx);",
+      "after": "return false;",
+      "expectFailing": ["OmitMotionParamsExact"]
+    },
+    {
+      "name": "variant stacking skips intermediate coupled neutral fill between layers",
+      "before": "const next = applyCoupledPoseNeutralsKernel(merged, coupledGroups);",
+      "after": "const next = layerIndex === 1 ? applyCoupledPoseNeutralsKernel(merged, coupledGroups) : merged;",
+      "expectFailing": ["InnerVariantEndpointOverridesOuterSiblingDefault"]
+    },
+    {
+      "name": "directional .Out always forwards ordinary timing even when optIn is false",
+      "before": "const timed = normalizeOutTiming(stripped, slots, optIn);",
+      "after": "const timed = normalizeOutTiming(stripped, slots, true);",
+      "expectFailing": ["LegacyDirectionalOutTimingIdentity"]
     }
   ],
   "refactor": {

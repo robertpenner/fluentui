@@ -50,12 +50,14 @@ yarn nx run react-motion:test --testPathPatterns="presenceParamsKernels.test.tsx
 - `mergeCell`, `mergeParamObjects`, `mergeVariantStack`: JS object-spread precedence (`{ ...variantParams, ...runtimeParams }`) over enumerable own string keys and arbitrary variant-nesting depth.
 - `normalizeTimingCell`, `normalizeOutTiming`: the `.Out` opt-in timing gate (`options?.poseProps !== undefined`) and `applyOutTimingDefaults`.
 - `applyCoupledPoseNeutralsKernel`: sequential group-by-group, endpoint-by-endpoint (`from`, `in`, `to`) neutral fill over arbitrary group and axis counts.
+- `isKeyOmitted`, `omitMotionParamsKernel`, `shouldOmitInSlot`, `shouldOmitOutSlot`, `stripInParams`, `stripOutParams`: runtime directional stripping on `.In` (mapped `to` and defined `in` keys, plus `exitDuration`/`exitEasing`/`exitDelay` iff flattened `poseProps` is non-empty) and `.Out` (mapped `from` and defined `in` keys, never timing keys).
+- `applyVariantLayerFrom`, `applyVariantStackWithNeutrals`, `runDirectionalIn`, `runDirectionalOut`: complete `.In` and `.Out` runtime pipelines composing directional stripping, `.Out` timing normalization, coupled neutral fill, and arbitrary-depth variant default merges.
 
-`presenceParamsKernels.test.tsx` checks exact own-key presence and `Object.is` value correspondence between these verified kernels and the production implementations (`applyOutTimingDefaults`, `applyCoupledPoseNeutrals`, `createPresenceComponent`, and `createPresenceComponentVariant`).
+`presenceParamsKernels.test.tsx` checks exact own-key presence and `Object.is` value correspondence between these verified kernels and the production implementations (`omitMotionParams`, `applyOutTimingDefaults`, `applyCoupledPoseNeutrals`, `createPresenceComponent` including `.In`/`.Out`, and nested `createPresenceComponentVariant`).
 
 ### Proven laws
 
-All 94 obligations verify with zero `assume`, `havoc`, `import`, or `{:axiom}` escapes, and every law with preconditions has a parameterless non-vacuity witness lemma.
+All 162 obligations verify with zero `assume`, `havoc`, `import`, or `{:axiom}` escapes, and every law with preconditions has a parameterless non-vacuity witness lemma.
 
 - **Timing normalization and variant composition (`normalizeOutTiming`, `mergeParamObjects`, `mergeVariantStack`):**
   - `LegacyTimingIdentity`: `optIn === false` returns `params` unchanged.
@@ -73,10 +75,22 @@ All 94 obligations verify with zero `assume`, `havoc`, `import`, or `{:axiom}` e
   - `CoupledEndpointIsolation`: non-interference across distinct endpoints (`from`, `in`, `to`).
   - `CoupledNeutralFillIdempotent`: a second pass produces no further changes.
   - `CoupledVariantPrecedence`: running neutral fill on runtime params before variant merge fills omitted sibling axes of an active endpoint with `neutral` ahead of variant defaults, preserves variant defaults on unauthored endpoints where `runtimeParams[k]` is `absent`, and lets an explicit own `undefined` (`runtimeParams[k].undef?`) on an unauthored endpoint mask the variant default (matching JS object spread).
+- **Directional stripping and end-to-end `.In`/`.Out` pipelines (`omitMotionParamsKernel`, `stripInParams`, `stripOutParams`, `runDirectionalIn`, `runDirectionalOut`):**
+  - `OmitMotionParamsExact`: `omitMotionParamsKernel` sets every omitted index to `absent`, preserves all other cells, and is idempotent.
+  - `EmptyPosePropsPreservesAll`: when flattened `poseProps` is empty (`[]`), `stripInParams` and `stripOutParams` return `params` unchanged, so `poseProps: []` preserves `exitDuration`, `exitEasing`, and `exitDelay` on `.In`.
+  - `NonEmptyPosePropsInStrippingExact`: when flattened `poseProps` is non-empty, `stripInParams` sets all mapped `to`, defined `in`, and `exit*` timing keys to `absent`, while preserving mapped `from`, ordinary timing, and unmapped keys.
+  - `OutStrippingExact`: `stripOutParams` sets all mapped `from` and defined `in` keys to `absent`, while preserving mapped `to`, all six timing keys, and unmapped keys.
+  - `DirectionalStrippingIdempotent`: `stripInParams` and `stripOutParams` are idempotent.
+  - `StrippedCallerEndpointCannotActivateCoupledNeutrals`: stripping runs before coupled neutral fill, so active caller values passed on stripped endpoints (`to`/`in` on `.In`; `from`/`in` on `.Out`) never activate coupled neutral fills on sibling axes of those endpoints.
+  - `StrippedCallerPropPreservesVariantDefault`: stripped caller slots become `absent` (matching `delete` before spread) rather than `undef`, so single-layer variant defaults on stripped scalar pose and `.In` `exit*` keys survive intact regardless of caller input.
+  - `DirectionalOutPipelineTimingAndPose`: on `.Out` with `optIn === true`, caller ordinary timing forwards into omitted/undefined `exit*` slots ahead of variant defaults (while explicit caller `exit*` values win), and active caller `to` pose keys survive stripping and timing normalization to trigger `to`-endpoint neutral fill ahead of variant defaults.
+  - `InnerVariantEndpointOverridesOuterSiblingDefault`: across a two-layer variant stack, when the inner variant activates a coupled endpoint and leaves a sibling axis omitted, the intermediate coupled neutral fill runs before merging the outer variant so the neutral value overrides a competing outer variant default on that sibling axis.
+  - `LegacyDirectionalOutTimingIdentity`: when `optIn === false` and `mappings` / `coupledGroups` are empty (legacy `createPresenceComponent` without `poseProps`), `runDirectionalOut` matches raw `mergeVariantStack` exactly across arbitrary variant depth without forwarding ordinary timing into `exit*`.
+  - `VariantLayerFromLength`, `VariantStackWithNeutralsLength`, `DirectionalInLength`, `DirectionalOutLength`: length preservation through arbitrary-depth variant stacks and directional pipelines.
 
 ### Confirmed-rejected defect witnesses
 
-`presenceParamsKernels.manifest.json` verifies that mutating the kernel to introduce any of these six defects causes proof verification to fail on the named law(s):
+`presenceParamsKernels.manifest.json` verifies that mutating the kernel to introduce any of these thirteen defects causes proof verification to fail on the named law(s):
 
 1. Pre-fix ungated timing copy (ignoring `optIn === false`) -> fails `LegacyTimingIdentity`.
 2. Overwriting an explicit `exit*` value during opt-in copy -> fails `OptInTimingPrecedence`.
@@ -84,13 +98,19 @@ All 94 obligations verify with zero `assume`, `havoc`, `import`, or `{:axiom}` e
 4. Overwriting an explicit axis value during coupled neutral fill -> fails `FillAxisPreservesVal`.
 5. Running coupled neutral fill on an inactive endpoint -> fails `GroupExactCell`.
 6. Disabling endpoint activation (`isGroupEndpointActive` returns `false`) -> fails `GroupEndpointActiveSpec`.
+7. Stripping `exit*` timing keys on `.In` even when `poseProps` is empty -> fails `EmptyPosePropsPreservesAll`.
+8. Stripping active `from` keys instead of opposite `to` keys on `.In` -> fails `NonEmptyPosePropsInStrippingExact`.
+9. Setting stripped keys to `undef` instead of `absent` on `.In` (masking variant defaults) -> fails `StrippedCallerPropPreservesVariantDefault`.
+10. Skipping runtime stripping before coupled neutral fill on `.In` -> fails `StrippedCallerEndpointCannotActivateCoupledNeutrals`.
+11. Ignoring `omittedKeys` in `omitMotionParamsKernel` (`isKeyOmitted` returns `false`) -> fails `OmitMotionParamsExact`.
+12. Skipping intermediate coupled neutral fill between outer and inner variant layers -> fails `InnerVariantEndpointOverridesOuterSiblingDefault`.
+13. Forwarding ordinary timing on `.Out` even when `optIn === false` -> fails `LegacyDirectionalOutTimingIdentity`.
 
 ### Explicit preconditions and out-of-scope boundaries
 
-- **Disjoint pose keys:** `ValidCoupledGroups` assumes mapped pose keys are pairwise distinct across coupled groups, axes, and endpoint roles (`from`, `in`, `to`).
-- **Own enumerable properties and prototype isolation:** `applyOutTimingDefaults` and `applyCoupledPoseNeutrals` check `Object.prototype.hasOwnProperty.call` before reading a slot, so inherited `Object.prototype` properties do not activate timing copies or coupled groups (verified by differential tests). The kernel models finite own enumerable string keys; non-enumerable properties, getters with side effects, and symbol keys are outside the model.
-- **Directional pose-key stripping:** `createPresenceComponent` strips omitted directional pose keys (`omitMotionParams`) from caller params on `.In`/`.Out` before `applyOutTimingDefaults` and variant merging; this shell filtering step is tested in `createPresenceComponent.test.tsx` and sits outside the pure parameter-normalization kernel.
-- **Outside the proof boundary:** TypeScript conditional/distributive union soundness (checked by the 8-shape `Sound` corpus in `src/factories/createPresenceComponent.test.tsx`), React hook lifecycle and effect timing, and Web Animations API DOM side effects.
+- **Disjoint pose and timing keys:** `ValidPoseMappings`, `ValidCoupledGroups`, and `PoseDisjointFromTiming` assume mapped pose keys are pairwise distinct across mappings, coupled groups, axes, and endpoint roles (`from`, `in`, `to`), and disjoint from the six timing keys (`duration`, `exitDuration`, `easing`, `exitEasing`, `delay`, `exitDelay`).
+- **Own enumerable properties and prototype isolation:** `omitMotionParams`, `applyOutTimingDefaults`, and `applyCoupledPoseNeutrals` check `Object.prototype.hasOwnProperty.call` before reading or deleting a slot, so inherited `Object.prototype` properties do not activate timing copies or coupled groups (verified by differential tests). The kernel models finite own enumerable string keys; non-enumerable properties, getters with side effects, and symbol keys are outside the model.
+- **Outside the proof boundary:** TypeScript conditional/distributive union soundness (checked by the type-test corpus in `src/factories/createPresenceComponent.test.tsx`), `poseProps` runtime deep-snapshotting (`snapshotPoseProps`), React hook lifecycle and effect timing, and Web Animations API DOM side effects.
 
 ## 2. `PresenceGroup` child mapping kernels (`childMappingKernels.ts`)
 

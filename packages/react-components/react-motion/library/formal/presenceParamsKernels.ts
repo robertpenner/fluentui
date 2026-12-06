@@ -236,3 +236,165 @@ export function applyCoupledPoseNeutralsKernel(
   //@ ensures \result.length === params.length
   return applyCoupledGroupsFrom(params, coupledGroups, 0);
 }
+
+/**
+ * Returns whether `idx` appears in `omittedKeys`.
+ */
+export function isKeyOmitted(idx: number, omittedKeys: readonly number[]): boolean {
+  //@ verify
+  return omittedKeys.some(key => key === idx);
+}
+
+/**
+ * Models `omitMotionParams(params, omittedKeys)`: removes own keys in `omittedKeys`
+ * (setting their slots to `absent`, matching `delete next[key]`) without mutating `params`.
+ */
+export function omitMotionParamsKernel(params: readonly ParamCell[], omittedKeys: readonly number[]): ParamCell[] {
+  //@ verify
+  //@ ensures \result.length === params.length
+  return params.map((cell, idx) => (isKeyOmitted(idx, omittedKeys) ? { kind: 'absent' } : cell));
+}
+
+/**
+ * Returns whether slot `idx` is stripped on `.In` given flattened pose mappings `mappings`
+ * and timing slot indices `slots`: strips mapped `to` and defined `in` slots, and strips
+ * `exitDuration`/`exitEasing`/`exitDelay` iff `mappings.length > 0`.
+ */
+export function shouldOmitInSlot(idx: number, mappings: readonly CoupledAxisSpec[], slots: TimingSlotMap): boolean {
+  //@ verify
+  const omittedPose = mappings.some(axis => axis.toIdx === idx || (axis.inIdx >= 0 && axis.inIdx === idx));
+  if (omittedPose) {
+    return true;
+  }
+  if (mappings.length > 0) {
+    return idx === slots.exitDurationIdx || idx === slots.exitEasingIdx || idx === slots.exitDelayIdx;
+  }
+  return false;
+}
+
+/**
+ * Returns whether slot `idx` is stripped on `.Out` given flattened pose mappings `mappings`:
+ * strips mapped `from` and defined `in` slots, never timing slots.
+ */
+export function shouldOmitOutSlot(idx: number, mappings: readonly CoupledAxisSpec[]): boolean {
+  //@ verify
+  return mappings.some(axis => axis.fromIdx === idx || (axis.inIdx >= 0 && axis.inIdx === idx));
+}
+
+/**
+ * Models `.In` runtime parameter stripping (`omitMotionParams(params, inOmittedPoseKeys)`).
+ */
+export function stripInParams(
+  params: readonly ParamCell[],
+  mappings: readonly CoupledAxisSpec[],
+  slots: TimingSlotMap,
+): ParamCell[] {
+  //@ verify
+  //@ ensures \result.length === params.length
+  return params.map((cell, idx) => (shouldOmitInSlot(idx, mappings, slots) ? { kind: 'absent' } : cell));
+}
+
+/**
+ * Models `.Out` runtime parameter stripping (`omitMotionParams(params, outOmittedPoseKeys)`).
+ */
+export function stripOutParams(params: readonly ParamCell[], mappings: readonly CoupledAxisSpec[]): ParamCell[] {
+  //@ verify
+  //@ ensures \result.length === params.length
+  return params.map((cell, idx) => (shouldOmitOutSlot(idx, mappings) ? { kind: 'absent' } : cell));
+}
+
+/**
+ * Applies nested variant layers `layers[0 .. layerIndex - 1]` from innermost (`layerIndex - 1`)
+ * outward to `0`, running `applyCoupledPoseNeutralsKernel` after each `{ ...variant, ...current }` merge.
+ */
+export function applyVariantLayerFrom(
+  layers: readonly (readonly ParamCell[])[],
+  current: readonly ParamCell[],
+  coupledGroups: readonly (readonly CoupledAxisSpec[])[],
+  layerIndex: number,
+): ParamCell[] {
+  //@ verify
+  //@ requires 0 <= layerIndex && layerIndex <= layers.length
+  //@ requires forall(i: nat, i < layers.length ==> layers[i].length === current.length)
+  //@ ensures \result.length === current.length
+  //@ decreases layerIndex
+  if (layerIndex === 0) {
+    return current.map(cell => cell);
+  }
+  const merged = mergeParamObjects(layers[layerIndex - 1], current);
+  const next = applyCoupledPoseNeutralsKernel(merged, coupledGroups);
+  const remaining = layerIndex - 1;
+  return applyVariantLayerFrom(layers, next, coupledGroups, remaining);
+}
+
+/**
+ * Models nested `createPresenceComponentVariant` wrapping around `createPresenceComponent`'s
+ * `presenceFn` (`applyCoupledPoseNeutrals` at each layer around `{ ...variantParams, ...runtimeParams }`).
+ */
+export function applyVariantStackWithNeutrals(
+  layers: readonly (readonly ParamCell[])[],
+  runtimeParams: readonly ParamCell[],
+  coupledGroups: readonly (readonly CoupledAxisSpec[])[],
+): ParamCell[] {
+  //@ verify
+  //@ requires forall(i: nat, i < layers.length ==> layers[i].length === runtimeParams.length)
+  //@ ensures \result.length === runtimeParams.length
+  const initial = applyCoupledPoseNeutralsKernel(runtimeParams, coupledGroups);
+  return applyVariantLayerFrom(layers, initial, coupledGroups, layers.length);
+}
+
+/**
+ * Models the complete `.In` runtime parameter pipeline:
+ * strip `.In`-omitted keys -> nested variant neutral fill and default merge.
+ */
+export function runDirectionalIn(
+  layers: readonly (readonly ParamCell[])[],
+  runtimeParams: readonly ParamCell[],
+  mappings: readonly CoupledAxisSpec[],
+  coupledGroups: readonly (readonly CoupledAxisSpec[])[],
+  slots: TimingSlotMap,
+): ParamCell[] {
+  //@ verify
+  //@ requires forall(i: nat, i < layers.length ==> layers[i].length === runtimeParams.length)
+  //@ ensures \result.length === runtimeParams.length
+  const stripped = stripInParams(runtimeParams, mappings, slots);
+  return applyVariantStackWithNeutrals(layers, stripped, coupledGroups);
+}
+
+/**
+ * Models the complete `.Out` runtime parameter pipeline:
+ * strip `.Out`-omitted keys -> `.Out` timing normalization -> nested variant neutral fill and default merge.
+ */
+export function runDirectionalOut(
+  layers: readonly (readonly ParamCell[])[],
+  runtimeParams: readonly ParamCell[],
+  mappings: readonly CoupledAxisSpec[],
+  coupledGroups: readonly (readonly CoupledAxisSpec[])[],
+  slots: TimingSlotMap,
+  optIn: boolean,
+): ParamCell[] {
+  //@ verify
+  //@ requires forall(i: nat, i < layers.length ==> layers[i].length === runtimeParams.length)
+  //@ requires 0 <= slots.durationIdx && slots.durationIdx < runtimeParams.length
+  //@ requires 0 <= slots.exitDurationIdx && slots.exitDurationIdx < runtimeParams.length
+  //@ requires 0 <= slots.easingIdx && slots.easingIdx < runtimeParams.length
+  //@ requires 0 <= slots.exitEasingIdx && slots.exitEasingIdx < runtimeParams.length
+  //@ requires 0 <= slots.delayIdx && slots.delayIdx < runtimeParams.length
+  //@ requires 0 <= slots.exitDelayIdx && slots.exitDelayIdx < runtimeParams.length
+  //@ requires slots.exitDurationIdx !== slots.exitEasingIdx
+  //@ requires slots.exitDurationIdx !== slots.exitDelayIdx
+  //@ requires slots.exitEasingIdx !== slots.exitDelayIdx
+  //@ requires slots.exitDurationIdx !== slots.durationIdx
+  //@ requires slots.exitDurationIdx !== slots.easingIdx
+  //@ requires slots.exitDurationIdx !== slots.delayIdx
+  //@ requires slots.exitEasingIdx !== slots.durationIdx
+  //@ requires slots.exitEasingIdx !== slots.easingIdx
+  //@ requires slots.exitEasingIdx !== slots.delayIdx
+  //@ requires slots.exitDelayIdx !== slots.durationIdx
+  //@ requires slots.exitDelayIdx !== slots.easingIdx
+  //@ requires slots.exitDelayIdx !== slots.delayIdx
+  //@ ensures \result.length === runtimeParams.length
+  const stripped = stripOutParams(runtimeParams, mappings);
+  const timed = normalizeOutTiming(stripped, slots, optIn);
+  return applyVariantStackWithNeutrals(layers, timed, coupledGroups);
+}

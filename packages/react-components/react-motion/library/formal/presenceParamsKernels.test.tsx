@@ -6,6 +6,7 @@ import { createPresenceComponentVariant } from '../src/factories/createPresenceC
 import {
   applyCoupledPoseNeutrals,
   applyOutTimingDefaults,
+  omitMotionParams,
   type CoupledPoseEntry,
 } from '../src/factories/presenceParams';
 import {
@@ -13,6 +14,9 @@ import {
   mergeParamObjects,
   mergeVariantStack,
   normalizeOutTiming,
+  omitMotionParamsKernel,
+  runDirectionalIn,
+  runDirectionalOut,
   type CoupledAxisSpec,
   type ParamCell,
   type TimingSlotMap,
@@ -405,6 +409,280 @@ describe('presenceParamsKernels formal correspondence', () => {
         const merged = mergeParamObjects(codec.encode(variantDefaults), filledRuntime);
         const finalKernel = applyCoupledPoseNeutralsKernel(merged, kernelGroups);
         expectOwnEntriesEqual(prodFiltered, codec.decode(finalKernel), poseKeys);
+      }
+    });
+  });
+
+  describe('directional stripping and end-to-end .In/.Out pipelines', () => {
+    const pipelineKeys = [
+      'duration',
+      'exitDuration',
+      'easing',
+      'exitEasing',
+      'delay',
+      'exitDelay',
+      'fromOpacity',
+      'inOpacity',
+      'toOpacity',
+      'fromX',
+      'inX',
+      'toX',
+      'fromY',
+      'inY',
+      'toY',
+      'custom',
+    ] as const;
+
+    const pipelineSlots: TimingSlotMap = {
+      durationIdx: 0,
+      exitDurationIdx: 1,
+      easingIdx: 2,
+      exitEasingIdx: 3,
+      delayIdx: 4,
+      exitDelayIdx: 5,
+    };
+
+    type PipelineParams = {
+      duration?: number;
+      exitDuration?: number;
+      easing?: string;
+      exitEasing?: string;
+      delay?: number;
+      exitDelay?: number;
+      fromOpacity?: number;
+      inOpacity?: number;
+      toOpacity?: number;
+      fromX?: string;
+      inX?: string;
+      toX?: string;
+      fromY?: string;
+      inY?: string;
+      toY?: string;
+      custom?: string;
+    };
+
+    it('matches omitMotionParams across defined, falsy, undefined, absent, and unmapped keys', () => {
+      const codec = createCodec(pipelineKeys, [0, -0, 100, 200, '', 'ease-in', '10px', 'keep']);
+      const cases: PlainRecord[] = [
+        {},
+        { duration: 0, exitDuration: 200, toOpacity: 0, fromOpacity: 100, custom: 'keep' },
+        { exitDuration: undefined, inOpacity: undefined, toX: '10px', fromX: '' },
+        { duration: -0, exitDelay: 0, fromY: '10px', toY: '10px' },
+      ];
+      const omittedSets: (readonly (typeof pipelineKeys)[number][])[] = [
+        [],
+        ['exitDuration', 'exitEasing', 'exitDelay', 'toOpacity', 'inOpacity', 'toX', 'inX', 'toY', 'inY'],
+        ['fromOpacity', 'inOpacity', 'fromX', 'inX', 'fromY', 'inY'],
+      ];
+
+      for (const params of cases) {
+        for (const omitted of omittedSets) {
+          const snapshot = { ...params };
+          const prod = omitMotionParams(params, omitted);
+          const omittedIndices = omitted.map(key => pipelineKeys.indexOf(key));
+          const kernel = codec.decode(omitMotionParamsKernel(codec.encode(params), omittedIndices));
+          expectAllOwnEntriesEqual(prod, kernel);
+          expectAllOwnEntriesEqual(params, snapshot);
+        }
+      }
+    });
+
+    it('matches createPresenceComponent.In and .Out for omitted options (legacy) and poseProps: [] (opt-in)', () => {
+      const codec = createCodec(pipelineKeys, [0, 100, 200, 300, 'ease-in', 'ease-out', 'keep']);
+      let received: Record<string, unknown> | undefined;
+      const motionFn: PresenceMotionFn<PipelineParams> = params => {
+        received = { ...params };
+        return { enter: { keyframes: [] }, exit: { keyframes: [] } };
+      };
+      const LegacyBase = createPresenceComponent(motionFn);
+      const EmptyPoseBase = createPresenceComponent(motionFn, { poseProps: [] });
+
+      const runtimeCases: PlainRecord[] = [
+        { duration: 100, easing: 'ease-in', delay: 0, custom: 'keep' },
+        { duration: 100, exitDuration: 200, easing: 'ease-in', exitEasing: 'ease-out', delay: 0, custom: 'keep' },
+        { duration: 0, exitDuration: undefined, delay: 0, exitDelay: undefined },
+        { duration: 300, exitDuration: 0 },
+      ];
+
+      const configs = [
+        { Component: LegacyBase, optInOutTiming: false },
+        { Component: EmptyPoseBase, optInOutTiming: true },
+      ];
+
+      for (const { Component, optInOutTiming } of configs) {
+        for (const runtime of runtimeCases) {
+          received = undefined;
+          const inRender = render(
+            <Component.In {...(runtime as Record<string, unknown>)}>
+              <div />
+            </Component.In>,
+          );
+          inRender.unmount();
+
+          const prodIn: PlainRecord = {};
+          for (const key of pipelineKeys) {
+            if (Object.prototype.hasOwnProperty.call(received!, key)) {
+              prodIn[key] = received![key] as MotionParam | undefined;
+            }
+          }
+          const kernelIn = codec.decode(runDirectionalIn([], codec.encode(runtime), [], [], pipelineSlots));
+          expectOwnEntriesEqual(prodIn, kernelIn, pipelineKeys);
+
+          received = undefined;
+          const outRender = render(
+            <Component.Out {...(runtime as Record<string, unknown>)}>
+              <div />
+            </Component.Out>,
+          );
+          outRender.unmount();
+
+          const prodOut: PlainRecord = {};
+          for (const key of pipelineKeys) {
+            if (Object.prototype.hasOwnProperty.call(received!, key)) {
+              prodOut[key] = received![key] as MotionParam | undefined;
+            }
+          }
+          const kernelOut = codec.decode(
+            runDirectionalOut([], codec.encode(runtime), [], [], pipelineSlots, optInOutTiming),
+          );
+          expectOwnEntriesEqual(prodOut, kernelOut, pipelineKeys);
+        }
+      }
+    });
+
+    it('matches createPresenceComponent and 2-layer createPresenceComponentVariant .In/.Out pipelines end-to-end', () => {
+      const codec = createCodec(pipelineKeys, [
+        0,
+        100,
+        150,
+        200,
+        250,
+        300,
+        500,
+        0.2,
+        0.5,
+        0.8,
+        1,
+        '0px',
+        '8px',
+        '12px',
+        '16px',
+        '24px',
+        '-8px',
+        '-12px',
+        '-16px',
+        'ease-in',
+        'ease-out',
+        'linear',
+        'v1',
+        'v2',
+        'caller',
+      ]);
+
+      const opacityAxis: CoupledAxisSpec = { fromIdx: 6, inIdx: 7, toIdx: 8, neutral: { kind: 'absent' } };
+      const xAxis: CoupledAxisSpec = { fromIdx: 9, inIdx: 10, toIdx: 11, neutral: codec.encodeValue('0px') };
+      const yAxis: CoupledAxisSpec = { fromIdx: 12, inIdx: 13, toIdx: 14, neutral: codec.encodeValue('0px') };
+      const kernelMappings: CoupledAxisSpec[] = [opacityAxis, xAxis, yAxis];
+      const kernelGroups: CoupledAxisSpec[][] = [[xAxis, yAxis]];
+
+      // v1 sets competing sibling defaults (fromY: '24px', toY: '-8px') while v2 sets only fromX/toX;
+      // with no caller pose, intermediate neutral fill between v2 and v1 must reset fromY/toY to '0px'.
+      const v1: PipelineParams = {
+        duration: 150,
+        exitDuration: 250,
+        easing: 'ease-in',
+        exitEasing: 'ease-out',
+        fromOpacity: 0.2,
+        inOpacity: 0.8,
+        toOpacity: 0.5,
+        fromX: '16px',
+        fromY: '24px',
+        toX: '-12px',
+        toY: '-8px',
+        custom: 'v1',
+      };
+      const v2: PipelineParams = {
+        duration: 200,
+        exitDuration: 300,
+        fromX: '12px',
+        toX: '-16px',
+        custom: 'v2',
+      };
+
+      let received: Record<string, unknown> | undefined;
+      const motionFn: PresenceMotionFn<PipelineParams> = params => {
+        received = { ...params };
+        return { enter: { keyframes: [] }, exit: { keyframes: [] } };
+      };
+      const Base = createPresenceComponent(motionFn, {
+        poseProps: [
+          { from: 'fromOpacity', in: 'inOpacity', to: 'toOpacity' },
+          [
+            { from: 'fromX', in: 'inX', to: 'toX', neutral: '0px' },
+            { from: 'fromY', in: 'inY', to: 'toY', neutral: '0px' },
+          ],
+        ],
+      });
+      const Variant1 = createPresenceComponentVariant(Base, v1);
+      const Variant2 = createPresenceComponentVariant(Variant1, v2);
+
+      // Include stripped runtime props (passed via untyped spread/cast) and an empty runtime case
+      // to exercise both runtime stripping and inter-layer coupled neutral fill precedence.
+      const runtimeCases: PlainRecord[] = [
+        {},
+        { fromX: '8px', toX: '-12px', inX: '8px', exitDuration: 500, custom: 'caller' },
+        { duration: 100, exitDuration: undefined, fromX: '8px', toX: '8px', fromOpacity: 0, toOpacity: 1 },
+        { duration: 0, easing: 'linear', toY: '-8px', fromY: '12px', inOpacity: 0.5 },
+        { fromOpacity: undefined, toOpacity: undefined, exitDuration: 500 },
+      ];
+
+      const setups = [
+        { Component: Base, layers: [] as PipelineParams[] },
+        { Component: Variant1, layers: [v1] },
+        { Component: Variant2, layers: [v1, v2] },
+      ];
+
+      for (const { Component, layers } of setups) {
+        const encodedLayers = layers.map(layer => codec.encode(layer));
+        for (const runtime of runtimeCases) {
+          received = undefined;
+          const inRender = render(
+            <Component.In {...(runtime as Record<string, unknown>)}>
+              <div />
+            </Component.In>,
+          );
+          inRender.unmount();
+
+          const prodIn: PlainRecord = {};
+          for (const key of pipelineKeys) {
+            if (Object.prototype.hasOwnProperty.call(received!, key)) {
+              prodIn[key] = received![key] as MotionParam | undefined;
+            }
+          }
+          const kernelIn = codec.decode(
+            runDirectionalIn(encodedLayers, codec.encode(runtime), kernelMappings, kernelGroups, pipelineSlots),
+          );
+          expectOwnEntriesEqual(prodIn, kernelIn, pipelineKeys);
+
+          received = undefined;
+          const outRender = render(
+            <Component.Out {...(runtime as Record<string, unknown>)}>
+              <div />
+            </Component.Out>,
+          );
+          outRender.unmount();
+
+          const prodOut: PlainRecord = {};
+          for (const key of pipelineKeys) {
+            if (Object.prototype.hasOwnProperty.call(received!, key)) {
+              prodOut[key] = received![key] as MotionParam | undefined;
+            }
+          }
+          const kernelOut = codec.decode(
+            runDirectionalOut(encodedLayers, codec.encode(runtime), kernelMappings, kernelGroups, pipelineSlots, true),
+          );
+          expectOwnEntriesEqual(prodOut, kernelOut, pipelineKeys);
+        }
       }
     });
   });
