@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react-hooks';
 
 import type { AtomMotion } from '../types';
-import { DEFAULT_ANIMATION_OPTIONS, useAnimateAtoms } from './useAnimateAtoms';
+import { DEFAULT_ANIMATION_OPTIONS, shouldPersistEndKeyframe, useAnimateAtoms } from './useAnimateAtoms';
 
 function createElementMock() {
   const animate = jest.fn().mockReturnValue({
@@ -218,6 +218,101 @@ describe('useAnimateAtoms', () => {
       handle.cancel();
       expect(rootAnimation.cancel).toHaveBeenCalledTimes(1);
       expect(targetAnimation.cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a shimmed target animation handle when window.Animation.prototype.persist exists but animation.persist does not', () => {
+      const originalAnimation = window.Animation;
+      try {
+        (window as unknown as { Animation?: unknown }).Animation = {
+          prototype: { persist: jest.fn() },
+        };
+
+        const { result } = renderHook(() => useAnimateAtoms());
+        const rootElement = { animate: jest.fn() } as unknown as HTMLElement;
+        const shimmedAnimation = { cancel: jest.fn() };
+        const targetElement = {
+          animate: jest.fn().mockReturnValue(shimmedAnimation),
+        } as unknown as HTMLElement;
+
+        const handle = result.current(
+          rootElement,
+          { target: targetElement, keyframes: DEFAULT_KEYFRAMES, duration: 200 },
+          { isReducedMotion: false },
+        );
+
+        handle.cancel();
+        expect(shimmedAnimation.cancel).toHaveBeenCalledTimes(1);
+      } finally {
+        (window as unknown as { Animation?: unknown }).Animation = originalAnimation;
+      }
+    });
+
+    it('skips the no-persist inline style fallback unless fill is "forwards" or "both"', () => {
+      expect(shouldPersistEndKeyframe('forwards')).toBe(true);
+      expect(shouldPersistEndKeyframe('both')).toBe(true);
+      expect(shouldPersistEndKeyframe('backwards')).toBe(false);
+      expect(shouldPersistEndKeyframe('none')).toBe(false);
+      expect(shouldPersistEndKeyframe('auto')).toBe(false);
+      expect(shouldPersistEndKeyframe(undefined)).toBe(false);
+
+      const originalAnimation = window.Animation;
+      try {
+        (window as unknown as { Animation?: unknown }).Animation = undefined;
+
+        const { result } = renderHook(() => useAnimateAtoms());
+        const rootElement = { animate: jest.fn() } as unknown as HTMLElement;
+
+        const nonPersistingFills: FillMode[] = ['none', 'backwards', 'auto'];
+        for (const fill of nonPersistingFills) {
+          const targetStyle: Record<string, string> = {};
+          const target = {
+            animate: jest.fn().mockReturnValue({ cancel: jest.fn() }),
+            style: targetStyle,
+          } as unknown as HTMLElement;
+          result.current(rootElement, { target, keyframes: DEFAULT_KEYFRAMES, fill }, { isReducedMotion: false });
+          expect(targetStyle).toEqual({});
+        }
+
+        const persistingFills: FillMode[] = ['forwards', 'both'];
+        for (const fill of persistingFills) {
+          const targetStyle: Record<string, string> = {};
+          const target = {
+            animate: jest.fn().mockReturnValue({ cancel: jest.fn() }),
+            style: targetStyle,
+          } as unknown as HTMLElement;
+          result.current(rootElement, { target, keyframes: DEFAULT_KEYFRAMES, fill }, { isReducedMotion: false });
+          expect(targetStyle).toEqual({ transform: 'rotate(180deg)' });
+        }
+
+        // Omitted fill inherits DEFAULT_ANIMATION_OPTIONS.fill ('forwards') and persists.
+        const omittedFillStyle: Record<string, string> = {};
+        const omittedFillTarget = {
+          animate: jest.fn().mockReturnValue({ cancel: jest.fn() }),
+          style: omittedFillStyle,
+        } as unknown as HTMLElement;
+        result.current(
+          rootElement,
+          { target: omittedFillTarget, keyframes: DEFAULT_KEYFRAMES },
+          { isReducedMotion: false },
+        );
+        expect(omittedFillStyle).toEqual({ transform: 'rotate(180deg)' });
+
+        // Explicit own fill: undefined overrides DEFAULT_ANIMATION_OPTIONS.fill and maps to WAAPI 'auto' (does not persist).
+        const explicitUndefinedFillStyle: Record<string, string> = {};
+        const explicitUndefinedFillTarget = {
+          animate: jest.fn().mockReturnValue({ cancel: jest.fn() }),
+          style: explicitUndefinedFillStyle,
+        } as unknown as HTMLElement;
+        const motionWithOwnUndefinedFill = {
+          target: explicitUndefinedFillTarget,
+          keyframes: DEFAULT_KEYFRAMES,
+          fill: undefined,
+        } as unknown as AtomMotion;
+        result.current(rootElement, motionWithOwnUndefinedFill, { isReducedMotion: false });
+        expect(explicitUndefinedFillStyle).toEqual({});
+      } finally {
+        (window as unknown as { Animation?: unknown }).Animation = originalAnimation;
+      }
     });
   });
 
