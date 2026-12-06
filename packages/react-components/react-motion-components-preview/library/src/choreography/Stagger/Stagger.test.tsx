@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-deprecated */
 import * as React from 'react';
 import { render, screen } from '@testing-library/react';
 
@@ -351,6 +352,42 @@ describe('Stagger', () => {
       expect(items).toHaveLength(2);
       items.forEach(item => {
         expect(item.style.visibility).toBe('visible');
+      });
+    });
+  });
+
+  describe('delayProp mode', () => {
+    const DelayProbe: React.FC<{ delay?: number; exitDelay?: number; children: React.ReactNode }> = ({
+      delay,
+      exitDelay,
+      children,
+    }) => (
+      <div data-testid="delay-probe" data-delay={String(delay)} data-exit-delay={String(exitDelay)}>
+        {children}
+      </div>
+    );
+
+    it('clamps negative and NaN itemDelay to 0 when computing delay props', () => {
+      const { rerender } = render(
+        <Stagger visible delayMode="delayProp" itemDelay={-50}>
+          <DelayProbe>Item 1</DelayProbe>
+          <DelayProbe>Item 2</DelayProbe>
+        </Stagger>,
+      );
+
+      screen.getAllByTestId('delay-probe').forEach(node => {
+        expect(node.getAttribute('data-delay')).toBe('0');
+      });
+
+      rerender(
+        <Stagger visible={false} delayMode="delayProp" itemDelay={Number.NaN}>
+          <DelayProbe>Item 1</DelayProbe>
+          <DelayProbe>Item 2</DelayProbe>
+        </Stagger>,
+      );
+
+      screen.getAllByTestId('delay-probe').forEach(node => {
+        expect(node.getAttribute('data-exit-delay')).toBe('0');
       });
     });
   });

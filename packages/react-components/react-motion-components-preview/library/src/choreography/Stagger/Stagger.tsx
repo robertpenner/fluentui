@@ -1,5 +1,6 @@
 'use client';
 
+/* eslint-disable @typescript-eslint/no-deprecated */
 import * as React from 'react';
 import { useStaggerItemsVisibility } from './useStaggerItemsVisibility';
 import {
@@ -8,6 +9,7 @@ import {
   acceptsVisibleProp,
   acceptsDelayProps,
   getStaggerChildMapping,
+  normalizeStaggerTime,
 } from './utils';
 import type { StaggerOneWayProps, StaggerProps } from './stagger-types';
 import { type StaggerHideMode, type StaggerDelayMode } from './stagger-types';
@@ -66,7 +68,7 @@ const StaggerOneWay: React.FC<StaggerOneWayProps> = ({
       <>
         {Object.entries(childMapping).map(([key, { element, index }]) => {
           const staggerIndex = reversed ? Object.keys(childMapping).length - 1 - index : index;
-          const delay = staggerIndex * itemDelay;
+          const delay = staggerIndex * normalizeStaggerTime(itemDelay);
 
           // Clone element with delay prop (for enter direction) or exitDelay prop (for exit direction)
           const delayProp = direction === 'enter' ? { delay } : { exitDelay: delay };
@@ -228,6 +230,8 @@ const StaggerMain: React.FC<StaggerProps> = props => {
  *   <CustomComponent>Item 1</CustomComponent>
  * </Stagger>
  * ```
+ * @deprecated Prefer POJO choreography builders (`stagger`, `layer`) with `createStaggerComponent`,
+ * `createStaggerPresenceComponent`, `createChoreographyComponent`, or `createChoreographyPresenceComponent`.
  */
 export const Stagger = Object.assign(StaggerMain, {
   In: StaggerIn,
