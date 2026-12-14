@@ -957,7 +957,7 @@ export {
   useOverflowVisibility,
 } from '@fluentui/react-overflow';
 
-export type { OverflowProps, OverflowItemProps } from '@fluentui/react-overflow';
+export type { OverflowProps, OverflowItemProps, OverflowImperativeRef } from '@fluentui/react-overflow';
 
 export {
   Toolbar,
@@ -1839,6 +1839,7 @@ export type {
   TagPickerState,
   TagPickerOnOpenChangeData,
   TagPickerOnOptionSelectData,
+  TagPickerSelectionMode,
   TagPickerSize,
   TagPickerInputProps,
   TagPickerInputSlots,
@@ -1927,9 +1928,12 @@ export {
   createMotionComponentVariant,
   createPresenceComponent,
   createPresenceComponentVariant,
+  createStateMotionComponent,
+  createStateMotionController,
   motionSlot,
   presenceMotionSlot,
   PresenceGroup,
+  useStateMotion,
 } from '@fluentui/react-motion';
 export type {
   AtomMotion,
@@ -1940,8 +1944,29 @@ export type {
   PresenceComponent,
   PresenceMotion,
   PresenceMotionFn,
+  StateMotionAnimation,
+  StateMotionAnimationSnapshot,
   PresenceMotionSlotProps,
   PresenceComponentProps,
+  StateMotionComponent,
+  StateMotionComponentProps,
+  StateMotionController,
+  StateMotionControllerOptions,
+  StateMotionDefinition,
+  StateMotionEvent,
+  StateMotionGraphDefinition,
+  StateMotionKeyframe,
+  StateMotionKeyframeReference,
+  StateMotionMachineAnimation,
+  StateMotionMachineDefinition,
+  StateMotionMachineNode,
+  StateMotionMachineTransition,
+  StateMotionNode,
+  StateMotionSkin,
+  StateMotionSnapshot,
+  StateMotionTransition,
+  StateMotionTransitionMotionFn,
+  StateMotionTransitionMotionFnParams,
 } from '@fluentui/react-motion';
 
 export {
