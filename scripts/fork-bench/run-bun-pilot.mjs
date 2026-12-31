@@ -38,7 +38,7 @@ function writePackageBunfig(pkg) {
   const toml = [
     `# Auto-generated bunfig for ${pkg.name} benchmark`,
     '[test]',
-    `root = ${JSON.stringify(path.join(pkgAbsDir, 'src'))}`,
+    'root = "./src"',
     'environment = "jsdom"',
     'clearMocks = true',
     `preload = [${preloads.map(p => JSON.stringify(p)).join(', ')}]`,
@@ -48,23 +48,31 @@ function writePackageBunfig(pkg) {
 
   const bunfigPath = path.join(bunfigDir, `bunfig.${pkg.name}.toml`);
   fs.writeFileSync(bunfigPath, toml, 'utf8');
-  return bunfigPath;
+  return { bunfigPath, preloads };
 }
 
 const records = [];
 
 for (const pkg of PACKAGES) {
   const pkgAbsDir = path.join(REPO_ROOT, pkg.dir);
-  const bunfigPath = writePackageBunfig(pkg);
+  const { bunfigPath, preloads } = writePackageBunfig(pkg);
+  const preloadArgs = preloads.flatMap(p => ['--preload', p]);
+  const bunArgs = [
+    'test',
+    `--config=${bunfigPath}`,
+    ...preloadArgs,
+    '--environment=jsdom',
+    '--parallel',
+    '--isolate=modules',
+    './src',
+  ];
 
-  console.log(
-    `\n=== [Bun ${bunVersion} Pilot] ${pkg.name} (bun --config ${bunfigPath} test --parallel --isolate=modules) ===`,
-  );
+  console.log(`\n=== [Bun ${bunVersion} Pilot] ${pkg.name} (bun ${bunArgs.join(' ')}) ===`);
 
   const run = runTimedCommand({
     label: `bun-${pkg.name}`,
     command: 'bun',
-    args: ['--config', bunfigPath, 'test', '--parallel', '--isolate=modules'],
+    args: bunArgs,
     cwd: pkgAbsDir,
     env: { CI: 'true' },
   });
@@ -78,15 +86,20 @@ for (const pkg of PACKAGES) {
       `files=${parsed.ranFiles ?? 'n/a'}`,
   );
 
-  if (!ok) {
-    console.log('--- First ~30 failure diagnostic lines ---');
-    console.log(parsed.failureLines.join('\n'));
+  if (!ok || (parsed.passed === 0 && parsed.failed === 0)) {
+    console.log('--- Diagnostic output (first ~40 lines) ---');
+    console.log(
+      parsed.failureLines.length > 0
+        ? parsed.failureLines.join('\n')
+        : run.combinedOutput.split(/\r?\n/).slice(0, 40).join('\n'),
+    );
   }
 
   records.push({
     pkg: pkg.name,
     profile: pkg.profile,
     bunfigPath,
+    preloadArgs,
     ok,
     exitCode: run.exitCode,
     wallSec: run.wallSec,
@@ -118,7 +131,16 @@ if (reactTablePkg && reactTableRecord) {
   try {
     const snapProbe = spawnSync(
       'bun',
-      ['--config', reactTableRecord.bunfigPath, 'test', '--parallel', '--isolate=modules', '-u'],
+      [
+        'test',
+        `--config=${reactTableRecord.bunfigPath}`,
+        ...reactTableRecord.preloadArgs,
+        '--environment=jsdom',
+        '--parallel',
+        '--isolate=modules',
+        '-u',
+        './src',
+      ],
       {
         cwd: pkgAbsDir,
         env: { ...process.env, CI: 'true' },
