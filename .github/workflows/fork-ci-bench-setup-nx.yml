@@ -198,6 +198,7 @@ jobs:
         run: |
           set -euo pipefail
           yarn nx test workspace-plugin --skip-nx-cache
+          yarn nx run eslint-plugin-react-components:build
           yarn nx lint workspace-plugin --skip-nx-cache
           yarn nx format:check --files=nx.json,tools/workspace-plugin/src/plugins/workspace-plugin.ts,tools/workspace-plugin/src/plugins/workspace-plugin.spec.ts
 
