@@ -1,0 +1,388 @@
+name: Fork CI Bench - Setup & Nx Affected
+
+on:
+  push:
+    branches:
+      - 'ci-exp/setup-and-nx-affected'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup-bench:
+    if: ${{ github.repository_owner == 'robertpenner' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, treatment]
+
+    steps:
+      - name: Start checkout timer
+        id: checkout_start
+        run: echo "ts=$(date +%s.%N)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout (baseline - full blobs)
+        if: ${{ matrix.variant == 'baseline' }}
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout (treatment - blob:none partial clone)
+        if: ${{ matrix.variant == 'treatment' }}
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Record checkout duration & clone metadata
+        id: checkout_end
+        run: |
+          END_TS=$(date +%s.%N)
+          DUR=$(awk -v s="${{ steps.checkout_start.outputs.ts }}" -v e="$END_TS" 'BEGIN { printf "%.2f", e - s }')
+          FILTER=$(git config --get remote.origin.partialclonefilter || echo "none")
+          SHALLOW=$(git rev-parse --is-shallow-repository)
+          echo "duration=$DUR" >> "$GITHUB_OUTPUT"
+          echo "filter=$FILTER" >> "$GITHUB_OUTPUT"
+          echo "shallow=$SHALLOW" >> "$GITHUB_OUTPUT"
+          echo "Checkout (${{ matrix.variant }}): ${DUR}s (filter=$FILTER, shallow=$SHALLOW)"
+
+      - name: Setup Node.js
+        id: setup_node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'yarn'
+
+      - name: Timed yarn install --immutable (baseline)
+        if: ${{ matrix.variant == 'baseline' }}
+        id: install_baseline
+        run: |
+          START=$(date +%s.%N)
+          yarn install --immutable
+          END=$(date +%s.%N)
+          DUR=$(awk -v s="$START" -v e="$END" 'BEGIN { printf "%.2f", e - s }')
+          echo "duration=$DUR" >> "$GITHUB_OUTPUT"
+          echo "yarn install (baseline): ${DUR}s"
+
+      - name: Timed yarn install --immutable (treatment - skip Cypress & Puppeteer binaries)
+        if: ${{ matrix.variant == 'treatment' }}
+        id: install_treatment
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: |
+          START=$(date +%s.%N)
+          yarn install --immutable
+          END=$(date +%s.%N)
+          DUR=$(awk -v s="$START" -v e="$END" 'BEGIN { printf "%.2f", e - s }')
+          echo "duration=$DUR" >> "$GITHUB_OUTPUT"
+          echo "yarn install (treatment): ${DUR}s"
+
+      - name: Timed Playwright install (baseline - all browsers)
+        if: ${{ matrix.variant == 'baseline' }}
+        id: pw_baseline
+        run: |
+          START=$(date +%s.%N)
+          yarn playwright install --with-deps
+          END=$(date +%s.%N)
+          DUR=$(awk -v s="$START" -v e="$END" 'BEGIN { printf "%.2f", e - s }')
+          echo "duration=$DUR" >> "$GITHUB_OUTPUT"
+          echo "playwright install (baseline): ${DUR}s"
+
+      - name: Timed Playwright install (treatment - chromium only)
+        if: ${{ matrix.variant == 'treatment' }}
+        id: pw_treatment
+        run: |
+          START=$(date +%s.%N)
+          yarn playwright install --with-deps chromium
+          END=$(date +%s.%N)
+          DUR=$(awk -v s="$START" -v e="$END" 'BEGIN { printf "%.2f", e - s }')
+          echo "duration=$DUR" >> "$GITHUB_OUTPUT"
+          echo "playwright install (treatment): ${DUR}s"
+
+      - name: Verify git merge-base & time nx show projects --affected
+        id: nx_affected
+        env:
+          NX_DAEMON: 'false'
+        run: |
+          set -euo pipefail
+
+          MB_START=$(date +%s.%N)
+          MB_PARENT=$(git merge-base HEAD~1 HEAD)
+          MB_BASE=$(git merge-base 95441fe3a9 HEAD)
+          MB_END=$(date +%s.%N)
+          MB_DUR=$(awk -v s="$MB_START" -v e="$MB_END" 'BEGIN { printf "%.2f", e - s }')
+          echo "git merge-base HEAD~1 HEAD = $MB_PARENT"
+          echo "git merge-base 95441fe3a9 HEAD = $MB_BASE"
+
+          NX_START=$(date +%s.%N)
+          AFFECTED_OUT=$(yarn nx show projects --affected --base=HEAD~1 --head=HEAD)
+          NX_END=$(date +%s.%N)
+          NX_DUR=$(awk -v s="$NX_START" -v e="$NX_END" 'BEGIN { printf "%.2f", e - s }')
+          AFFECTED_COUNT=$(printf '%s\n' "$AFFECTED_OUT" | awk 'NF{c++} END{print c+0}')
+
+          echo "mb_duration=$MB_DUR" >> "$GITHUB_OUTPUT"
+          echo "nx_duration=$NX_DUR" >> "$GITHUB_OUTPUT"
+          echo "affected_count=$AFFECTED_COUNT" >> "$GITHUB_OUTPUT"
+          echo "mb_parent=$MB_PARENT" >> "$GITHUB_OUTPUT"
+          echo "mb_base=$MB_BASE" >> "$GITHUB_OUTPUT"
+          echo "nx show projects --affected: ${NX_DUR}s ($AFFECTED_COUNT affected)"
+
+      - name: Print summary table
+        run: |
+          VARIANT="${{ matrix.variant }}"
+          CHECKOUT_DUR="${{ steps.checkout_end.outputs.duration }}"
+          FILTER="${{ steps.checkout_end.outputs.filter }}"
+          CACHE_HIT="${{ steps.setup_node.outputs.cache-hit }}"
+          if [ "$VARIANT" = "baseline" ]; then
+            INSTALL_DUR="${{ steps.install_baseline.outputs.duration }}"
+            PW_DUR="${{ steps.pw_baseline.outputs.duration }}"
+          else
+            INSTALL_DUR="${{ steps.install_treatment.outputs.duration }}"
+            PW_DUR="${{ steps.pw_treatment.outputs.duration }}"
+          fi
+          MB_DUR="${{ steps.nx_affected.outputs.mb_duration }}"
+          NX_DUR="${{ steps.nx_affected.outputs.nx_duration }}"
+          AFFECTED_COUNT="${{ steps.nx_affected.outputs.affected_count }}"
+          TOTAL_DUR=$(awk -v a="$CHECKOUT_DUR" -v b="$INSTALL_DUR" -v c="$PW_DUR" -v d="$NX_DUR" 'BEGIN { printf "%.2f", a + b + c + d }')
+
+          TABLE=$(cat <<EOF
+          ### Setup Benchmark: \`${VARIANT}\`
+
+          - **Partial clone filter:** \`${FILTER}\`
+          - **Yarn cache hit:** \`${CACHE_HIT}\`
+          - **git merge-base (HEAD~1 / 95441fe3a9):** \`${{ steps.nx_affected.outputs.mb_parent }}\` / \`${{ steps.nx_affected.outputs.mb_base }}\`
+
+          | Step | Seconds |
+          | --- | ---: |
+          | Checkout | ${CHECKOUT_DUR}s |
+          | \`yarn install --immutable\` | ${INSTALL_DUR}s |
+          | \`yarn playwright install\` | ${PW_DUR}s |
+          | \`git merge-base\` check | ${MB_DUR}s |
+          | \`nx show projects --affected\` (${AFFECTED_COUNT} projects) | ${NX_DUR}s |
+          | **Total (checkout + install + playwright + nx)** | **${TOTAL_DUR}s** |
+          EOF
+          )
+
+          printf '%s\n' "$TABLE"
+          printf '%s\n' "$TABLE" >> "$GITHUB_STEP_SUMMARY"
+
+  nx-affected-verify:
+    if: ${{ github.repository_owner == 'robertpenner' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NX_DAEMON: 'false'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'yarn'
+
+      - name: Install dependencies (skip Cypress & Puppeteer binaries)
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: yarn install --immutable
+
+      - name: Run workspace-plugin unit tests, lint, and formatting check
+        run: |
+          set -euo pipefail
+          yarn nx test workspace-plugin --skip-nx-cache
+          yarn nx lint workspace-plugin --skip-nx-cache
+          yarn nx format:check --files=nx.json,tools/workspace-plugin/src/plugins/workspace-plugin.ts,tools/workspace-plugin/src/plugins/workspace-plugin.spec.ts
+
+      - name: Verify nx affected fan-out across 3 synthetic commits
+        id: synthetic
+        run: |
+          set -euo pipefail
+
+          git config user.name "ci-bench"
+          git config user.email "ci-bench@local"
+
+          ORIG_HEAD=$(git rev-parse HEAD)
+          BASELINE_SHA=$(git rev-parse 95441fe3a9)
+          FIX_SHA=$(git log --grep="remove workspace-wide manifest globs" -n 1 --format=%H)
+          FIX_SHA="${FIX_SHA:-$(git rev-parse HEAD~1)}"
+
+          cleanup() {
+            git checkout --force --detach "$ORIG_HEAD" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          echo "ORIG_HEAD=$ORIG_HEAD"
+          echo "BASELINE_SHA=$BASELINE_SHA"
+          echo "FIX_SHA=$FIX_SHA"
+
+          SPINNER_PKG="packages/react-components/react-spinner/library/package.json"
+
+          # --- Check 1: Baseline 95441fe + 1-line edit to react-spinner/library/package.json ---
+          echo "=== Check 1: Baseline ($BASELINE_SHA) + edit to $SPINNER_PKG ==="
+          git checkout --force --detach "$BASELINE_SHA"
+          node -e '
+            const fs = require("node:fs");
+            const p = process.argv[1];
+            const text = fs.readFileSync(p, "utf8");
+            const updated = text.replace(/"description": "([^"]+)"/, "\"description\": \"$1 (bench)\"");
+            if (updated === text) throw new Error("Failed to patch " + p);
+            fs.writeFileSync(p, updated);
+          ' "$SPINNER_PKG"
+          git add "$SPINNER_PKG"
+          git commit -m "chore: synthetic react-spinner package.json edit (baseline)" --no-verify
+          yarn nx reset
+          BASE_OUT=$(yarn nx show projects --affected --base="$BASELINE_SHA" --head=HEAD)
+          BASE_COUNT=$(printf '%s\n' "$BASE_OUT" | awk 'NF{c++} END{print c+0}')
+          BASE_HAS_WC=$(printf '%s\n' "$BASE_OUT" | grep -qx 'web-components' && echo "yes" || echo "no")
+          BASE_HAS_SPINNER=$(printf '%s\n' "$BASE_OUT" | grep -qx 'react-spinner' && echo "yes" || echo "no")
+          BASE_HAS_RC=$(printf '%s\n' "$BASE_OUT" | grep -qx 'react-components' && echo "yes" || echo "no")
+          echo "Baseline affected count: $BASE_COUNT (web-components=$BASE_HAS_WC, react-spinner=$BASE_HAS_SPINNER, react-components=$BASE_HAS_RC)"
+          git checkout --force --detach "$ORIG_HEAD"
+
+          # --- Check 2: Fix commit + same 1-line edit to react-spinner/library/package.json ---
+          echo "=== Check 2: Fix ($FIX_SHA) + edit to $SPINNER_PKG ==="
+          git checkout --force --detach "$FIX_SHA"
+          node -e '
+            const fs = require("node:fs");
+            const p = process.argv[1];
+            const text = fs.readFileSync(p, "utf8");
+            const updated = text.replace(/"description": "([^"]+)"/, "\"description\": \"$1 (bench)\"");
+            if (updated === text) throw new Error("Failed to patch " + p);
+            fs.writeFileSync(p, updated);
+          ' "$SPINNER_PKG"
+          git add "$SPINNER_PKG"
+          git commit -m "chore: synthetic react-spinner package.json edit (fix)" --no-verify
+          yarn nx reset
+          FIX_OUT=$(yarn nx show projects --affected --base="$FIX_SHA" --head=HEAD)
+          FIX_COUNT=$(printf '%s\n' "$FIX_OUT" | awk 'NF{c++} END{print c+0}')
+          FIX_HAS_WC=$(printf '%s\n' "$FIX_OUT" | grep -qx 'web-components' && echo "yes" || echo "no")
+          FIX_HAS_SPINNER=$(printf '%s\n' "$FIX_OUT" | grep -qx 'react-spinner' && echo "yes" || echo "no")
+          FIX_HAS_RC=$(printf '%s\n' "$FIX_OUT" | grep -qx 'react-components' && echo "yes" || echo "no")
+          echo "Fix affected count: $FIX_COUNT (web-components=$FIX_HAS_WC, react-spinner=$FIX_HAS_SPINNER, react-components=$FIX_HAS_RC)"
+          echo "Affected projects under fix:"
+          printf '%s\n' "$FIX_OUT"
+          git checkout --force --detach "$ORIG_HEAD"
+
+          # --- Check 3: Fix commit + synthetic 1-line workspace-dep edit to yarn.lock ---
+          echo "=== Check 3: Fix ($FIX_SHA) + 1-line workspace-dep edit to yarn.lock ==="
+          git checkout --force --detach "$FIX_SHA"
+          node -e '
+            const fs = require("node:fs");
+            const text = fs.readFileSync("yarn.lock", "utf8");
+            const marker = "resolution: \"@fluentui/react-spinner@workspace:packages/react-components/react-spinner/library\"";
+            const idx = text.indexOf(marker);
+            if (idx === -1) throw new Error("Could not find react-spinner workspace block in yarn.lock");
+            const target = "\"@fluentui/react-label\": \"npm:^9.4.7\"";
+            const replacement = "\"@fluentui/react-label\": \"npm:^9.4.6\"";
+            const targetIdx = text.indexOf(target, idx);
+            if (targetIdx === -1 || targetIdx - idx > 500) throw new Error("Could not find react-label dep in react-spinner block");
+            const updated = text.slice(0, targetIdx) + replacement + text.slice(targetIdx + target.length);
+            fs.writeFileSync("yarn.lock", updated);
+          '
+          git diff --stat yarn.lock
+          git add yarn.lock
+          git commit -m "chore: synthetic 1-line yarn.lock workspace-dep edit" --no-verify
+          yarn nx reset
+          LOCK_OUT=$(yarn nx show projects --affected --base="$FIX_SHA" --head=HEAD)
+          LOCK_COUNT=$(printf '%s\n' "$LOCK_OUT" | awk 'NF{c++} END{print c+0}')
+          LOCK_HAS_WC=$(printf '%s\n' "$LOCK_OUT" | grep -qx 'web-components' && echo "yes" || echo "no")
+          echo "yarn.lock edit affected count: $LOCK_COUNT (web-components=$LOCK_HAS_WC)"
+          git checkout --force --detach "$ORIG_HEAD"
+
+          echo "base_count=$BASE_COUNT" >> "$GITHUB_OUTPUT"
+          echo "base_has_wc=$BASE_HAS_WC" >> "$GITHUB_OUTPUT"
+          echo "fix_count=$FIX_COUNT" >> "$GITHUB_OUTPUT"
+          echo "fix_has_wc=$FIX_HAS_WC" >> "$GITHUB_OUTPUT"
+          echo "fix_has_spinner=$FIX_HAS_SPINNER" >> "$GITHUB_OUTPUT"
+          echo "fix_has_rc=$FIX_HAS_RC" >> "$GITHUB_OUTPUT"
+          echo "lock_count=$LOCK_COUNT" >> "$GITHUB_OUTPUT"
+          echo "lock_has_wc=$LOCK_HAS_WC" >> "$GITHUB_OUTPUT"
+
+          # Assertions for Check 2
+          if [ "$FIX_HAS_WC" != "no" ]; then
+            echo "::error::Expected web-components NOT to be affected after B1 fix"
+            exit 1
+          fi
+          if [ "$FIX_HAS_SPINNER" != "yes" ]; then
+            echo "::error::Expected react-spinner to be affected after B1 fix"
+            exit 1
+          fi
+          if [ "$FIX_HAS_RC" != "yes" ]; then
+            echo "::error::Expected react-components to be affected after B1 fix"
+            exit 1
+          fi
+          if [ "$FIX_COUNT" -ge "$BASE_COUNT" ]; then
+            echo "::error::Expected fix affected count ($FIX_COUNT) < baseline affected count ($BASE_COUNT)"
+            exit 1
+          fi
+
+      - name: Verify ESLint import/no-extraneous-dependencies works without builds
+        id: eslint_check
+        run: |
+          set -euo pipefail
+
+          TARGET_FILE="packages/react-components/react-spinner/library/src/Spinner.ts"
+          restore_file() {
+            git checkout -- "$TARGET_FILE" || true
+          }
+          trap restore_file EXIT
+
+          if [ -d "packages/react-components/react-spinner/library/dist" ] || [ -d "packages/react-components/react-badge/library/dist" ]; then
+            echo "::error::Expected no pre-built dist directories before lint check"
+            exit 1
+          fi
+
+          printf "\nimport '@fluentui/react-badge';\n" >> "$TARGET_FILE"
+
+          set +e
+          LINT_OUT=$(yarn nx run react-spinner:lint --skip-nx-cache 2>&1)
+          LINT_EC=$?
+          set -e
+
+          restore_file
+          printf '%s\n' "$LINT_OUT"
+
+          if [ "$LINT_EC" -eq 0 ]; then
+            echo "::error::Expected react-spinner:lint to fail on undeclared workspace import @fluentui/react-badge"
+            exit 1
+          fi
+
+          if ! printf '%s\n' "$LINT_OUT" | grep -q "import/no-extraneous-dependencies"; then
+            echo "::error::Expected ESLint output to report import/no-extraneous-dependencies"
+            exit 1
+          fi
+
+          if ! printf '%s\n' "$LINT_OUT" | grep -q "@fluentui/react-badge"; then
+            echo "::error::Expected ESLint output to reference @fluentui/react-badge"
+            exit 1
+          fi
+
+          echo "status=pass" >> "$GITHUB_OUTPUT"
+          echo "Confirmed: react-spinner:lint reported import/no-extraneous-dependencies for @fluentui/react-badge without builds."
+
+      - name: Write verification summary
+        if: always()
+        run: |
+          SUMMARY=$(cat <<EOF
+          ### Nx Affected & Lint Verification (B1 Fix)
+
+          | Scenario | Affected Projects | \`web-components\` affected? | \`react-spinner\` | \`react-components\` |
+          | --- | ---: | :---: | :---: | :---: |
+          | 1. Baseline (\`95441fe\`) + \`react-spinner/library/package.json\` edit | ${{ steps.synthetic.outputs.base_count || 'n/a' }} | ${{ steps.synthetic.outputs.base_has_wc || 'n/a' }} | - | - |
+          | 2. Fix (\`ci/fix-workspace-manifest-inputs\`) + \`react-spinner/library/package.json\` edit | ${{ steps.synthetic.outputs.fix_count || 'n/a' }} | ${{ steps.synthetic.outputs.fix_has_wc || 'n/a' }} | ${{ steps.synthetic.outputs.fix_has_spinner || 'n/a' }} | ${{ steps.synthetic.outputs.fix_has_rc || 'n/a' }} |
+          | 3. Fix + 1-line workspace-dep edit in \`yarn.lock\` | ${{ steps.synthetic.outputs.lock_count || 'n/a' }} | ${{ steps.synthetic.outputs.lock_has_wc || 'n/a' }} | - | - |
+
+          - **ESLint \`import/no-extraneous-dependencies\` without builds:** \`${{ steps.eslint_check.outputs.status || 'failed' }}\`
+          EOF
+          )
+
+          printf '%s\n' "$SUMMARY"
+          printf '%s\n' "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"
