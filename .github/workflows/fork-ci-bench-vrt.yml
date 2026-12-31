@@ -1,0 +1,131 @@
+name: Fork CI Bench | VRT Sharding & Storywright
+
+on:
+  push:
+    branches:
+      - 'ci-exp/vrt-sharding-and-storywright'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test_merge_script:
+    if: ${{ github.repository_owner == 'robertpenner' }}
+    runs-on: ubuntu-24.04
+    name: Test VR screenshot merger
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+
+      - name: Verify merge-vr-screenshots.js behavior and collision detection
+        run: |
+          node -e '
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { mergeVrScreenshots } = require("./.github/scripts/merge-vr-screenshots.js");
+
+          const root = path.resolve(".merge-ci-test");
+          fs.rmSync(root, { recursive: true, force: true });
+          try {
+            // 1. Clean 2-shard merge with manifests
+            const s0 = path.join(root, "shards", "vrscreenshot-shard-0");
+            const s1 = path.join(root, "shards", "vrscreenshot-shard-1");
+            fs.mkdirSync(path.join(s0, "vr-tests-react-components"), { recursive: true });
+            fs.mkdirSync(path.join(s0, "vr-tests"), { recursive: true });
+            fs.mkdirSync(path.join(s1, "vr-tests-react-components"), { recursive: true });
+            fs.writeFileSync(path.join(s0, "vr-tests-react-components", "Button.Default.chromium.png"), "png0");
+            fs.writeFileSync(path.join(s0, "vr-tests", "V8.Default.chromium.png"), "pngV8");
+            fs.writeFileSync(path.join(s1, "vr-tests-react-components", "Dialog.Default.chromium.png"), "png1");
+            fs.writeFileSync(path.join(s0, "shard-manifest.json"), JSON.stringify({
+              shard: 0,
+              projects: {
+                "vr-tests-react-components": { count: 1, files: ["Button.Default.chromium.png"] },
+                "vr-tests": { count: 1, files: ["V8.Default.chromium.png"] },
+              },
+            }));
+            fs.writeFileSync(path.join(s1, "shard-manifest.json"), JSON.stringify({
+              shard: 1,
+              projects: {
+                "vr-tests-react-components": { count: 1, files: ["Dialog.Default.chromium.png"] },
+              },
+            }));
+            const out = path.join(root, "merged");
+            const res = mergeVrScreenshots({ shardsDir: path.join(root, "shards"), outputDir: out, expectedShards: 2 });
+            assert.equal(res.totalFiles, 3);
+            assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, "screenshots-report.json"), "utf8")), {
+              "vr-tests": { path: "vr-tests" },
+              "vr-tests-react-components": { path: "vr-tests-react-components" },
+            });
+            assert.equal(fs.existsSync(path.join(out, "shard-manifest.json")), false);
+
+            // 2. Duplicate filename collision across shards must throw
+            fs.writeFileSync(path.join(s1, "vr-tests-react-components", "Button.Default.chromium.png"), "dup");
+            fs.writeFileSync(path.join(s1, "shard-manifest.json"), JSON.stringify({
+              shard: 1,
+              projects: {
+                "vr-tests-react-components": { count: 2, files: ["Button.Default.chromium.png", "Dialog.Default.chromium.png"] },
+              },
+            }));
+            assert.throws(
+              () => mergeVrScreenshots({ shardsDir: path.join(root, "shards"), outputDir: out, expectedShards: 2 }),
+              /duplicate VR screenshot filename collision/,
+            );
+
+            // 3. Missing shard count mismatch must throw
+            assert.throws(
+              () => mergeVrScreenshots({ shardsDir: path.join(root, "shards"), outputDir: out, expectedShards: 3 }),
+              /Expected 3 screenshot shard directories/,
+            );
+
+            // 4. Empty unaffected shards merge to {}
+            const emptyShards = path.join(root, "empty-shards");
+            for (const idx of [0, 1]) {
+              const d = path.join(emptyShards, `vrscreenshot-shard-${idx}`);
+              fs.mkdirSync(d, { recursive: true });
+              fs.writeFileSync(path.join(d, "shard-manifest.json"), JSON.stringify({ shard: idx, projects: {} }));
+            }
+            const emptyOut = path.join(root, "empty-out");
+            const emptyRes = mergeVrScreenshots({ shardsDir: emptyShards, outputDir: emptyOut, expectedShards: 2 });
+            assert.equal(emptyRes.totalFiles, 0);
+            assert.deepEqual(JSON.parse(fs.readFileSync(path.join(emptyOut, "screenshots-report.json"), "utf8")), {});
+
+            console.log("✅ All merge-vr-screenshots.js assertions passed");
+          } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+          }
+          '
+
+  bench_storywright:
+    if: ${{ github.repository_owner == 'robertpenner' }}
+    runs-on: macos-15
+    name: Benchmark Storywright worker-queue & E2223 telemetry
+    timeout-minutes: 20
+    env:
+      CYPRESS_INSTALL_BINARY: '0'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      NX_PREFER_TS_NODE: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          cache: 'yarn'
+          node-version: '22'
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Install Playwright Chromium
+        run: yarn playwright install --with-deps chromium
+
+      - name: Build vr-tests-react-components Storybook once
+        run: yarn nx run vr-tests-react-components:build-storybook
+
+      - name: Run 3-pass Storywright benchmark (baseline, 2-way partition + merge, worker-queue + E2223 telemetry)
+        run: node scripts/fork-bench/storywright-bench.mjs
