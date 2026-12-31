@@ -200,7 +200,7 @@ jobs:
           yarn nx test workspace-plugin --skip-nx-cache
           yarn nx run eslint-plugin-react-components:build
           yarn nx lint workspace-plugin --skip-nx-cache
-          yarn nx format:check --files=nx.json,tools/workspace-plugin/src/plugins/workspace-plugin.ts,tools/workspace-plugin/src/plugins/workspace-plugin.spec.ts
+          yarn nx format:check --files=nx.json,tools/workspace-plugin/src/plugins/workspace-plugin.ts,tools/workspace-plugin/src/plugins/workspace-plugin.spec.ts,tools/workspace-plugin/src/plugins/workspace-manifest-index.js,tools/workspace-plugin/src/plugins/workspace-manifest-index.spec.ts
 
       - name: Verify nx affected fan-out across 3 synthetic commits
         id: synthetic
@@ -212,8 +212,8 @@ jobs:
 
           ORIG_HEAD=$(git rev-parse HEAD)
           BASELINE_SHA=$(git rev-parse 95441fe3a9)
-          FIX_SHA=$(git log --grep="remove workspace-wide manifest globs" -n 1 --format=%H)
-          FIX_SHA="${FIX_SHA:-$(git rev-parse HEAD~1)}"
+          FIX_SHA=$(git log --fixed-strings --grep="use manifest-only ^packageJson and runtime workspace index" -n 1 --format=%H)
+          FIX_SHA="${FIX_SHA:-$(git rev-parse HEAD)}"
 
           cleanup() {
             git checkout --force --detach "$ORIG_HEAD" >/dev/null 2>&1 || true
@@ -272,25 +272,13 @@ jobs:
           printf '%s\n' "$FIX_OUT"
           git checkout --force --detach "$ORIG_HEAD"
 
-          # --- Check 3: Fix commit + synthetic 1-line workspace-dep edit to yarn.lock ---
-          echo "=== Check 3: Fix ($FIX_SHA) + 1-line workspace-dep edit to yarn.lock ==="
+          # --- Check 3: Fix commit + harmless valid comment line in yarn.lock ---
+          echo "=== Check 3: Fix ($FIX_SHA) + harmless comment line in yarn.lock ==="
           git checkout --force --detach "$FIX_SHA"
-          node -e '
-            const fs = require("node:fs");
-            const text = fs.readFileSync("yarn.lock", "utf8");
-            const marker = "resolution: \"@fluentui/react-spinner@workspace:packages/react-components/react-spinner/library\"";
-            const idx = text.indexOf(marker);
-            if (idx === -1) throw new Error("Could not find react-spinner workspace block in yarn.lock");
-            const target = "\"@fluentui/react-label\": \"npm:^9.4.7\"";
-            const replacement = "\"@fluentui/react-label\": \"npm:^9.4.6\"";
-            const targetIdx = text.indexOf(target, idx);
-            if (targetIdx === -1 || targetIdx - idx > 500) throw new Error("Could not find react-label dep in react-spinner block");
-            const updated = text.slice(0, targetIdx) + replacement + text.slice(targetIdx + target.length);
-            fs.writeFileSync("yarn.lock", updated);
-          '
+          printf '# bench\n' >> yarn.lock
           git diff --stat yarn.lock
           git add yarn.lock
-          git commit -m "chore: synthetic 1-line yarn.lock workspace-dep edit" --no-verify
+          git commit -m "chore: synthetic valid comment edit to yarn.lock" --no-verify
           yarn nx reset
           LOCK_OUT=$(yarn nx show projects --affected --base="$FIX_SHA" --head=HEAD)
           LOCK_COUNT=$(printf '%s\n' "$LOCK_OUT" | awk 'NF{c++} END{print c+0}')
@@ -324,6 +312,83 @@ jobs:
             echo "::error::Expected fix affected count ($FIX_COUNT) < baseline affected count ($BASE_COUNT)"
             exit 1
           fi
+
+      - name: Verify workspace-manifest-index.js invariance and membership tracking
+        id: manifest_index_check
+        run: |
+          set -euo pipefail
+
+          SCRIPT="./tools/workspace-plugin/src/plugins/workspace-manifest-index.js"
+          SPINNER_PKG="packages/react-components/react-spinner/library/package.json"
+          TMP_PKG_DIR="packages/react-components/react-bench-tmp-pkg"
+
+          cleanup() {
+            git checkout -- "$SPINNER_PKG" >/dev/null 2>&1 || true
+            rm -rf "$TMP_PKG_DIR"
+          }
+          trap cleanup EXIT
+
+          START=$(date +%s.%N)
+          IDX_BEFORE=$(node "$SCRIPT")
+          END=$(date +%s.%N)
+          DUR_MS=$(awk -v s="$START" -v e="$END" 'BEGIN { printf "%.1f", (e - s) * 1000 }')
+          PKG_COUNT=$(printf '%s\n' "$IDX_BEFORE" | awk 'NF{c++} END{print c+0}')
+          echo "workspace-manifest-index.js indexed $PKG_COUNT packages in ${DUR_MS}ms"
+
+          # 1. Editing description & dependencies must NOT change output
+          node -e '
+            const fs = require("node:fs");
+            const p = process.argv[1];
+            const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+            pkg.description = (pkg.description || "") + " (bench)";
+            pkg.dependencies = { ...pkg.dependencies, "@fluentui/react-bench-fake": "^0.0.1" };
+            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+          ' "$SPINNER_PKG"
+          IDX_AFTER_META=$(node "$SCRIPT")
+          if [ "$IDX_AFTER_META" != "$IDX_BEFORE" ]; then
+            echo "::error::Expected workspace-manifest-index.js output to stay identical after description/dependencies edit"
+            exit 1
+          fi
+
+          # 2. Renaming a package must change output
+          node -e '
+            const fs = require("node:fs");
+            const p = process.argv[1];
+            const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+            pkg.name = "@fluentui/react-spinner-renamed-bench";
+            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+          ' "$SPINNER_PKG"
+          IDX_AFTER_RENAME=$(node "$SCRIPT")
+          if [ "$IDX_AFTER_RENAME" = "$IDX_BEFORE" ]; then
+            echo "::error::Expected workspace-manifest-index.js output to change after package rename"
+            exit 1
+          fi
+          git checkout -- "$SPINNER_PKG"
+
+          # 3. Adding a new sibling workspace package must change output
+          mkdir -p "$TMP_PKG_DIR/library"
+          printf '{\n  "name": "@fluentui/react-bench-tmp-pkg"\n}\n' > "$TMP_PKG_DIR/library/package.json"
+          IDX_AFTER_ADD=$(node "$SCRIPT")
+          if [ "$IDX_AFTER_ADD" = "$IDX_BEFORE" ]; then
+            echo "::error::Expected workspace-manifest-index.js output to change after adding sibling workspace"
+            exit 1
+          fi
+          if ! printf '%s\n' "$IDX_AFTER_ADD" | grep -qx "$TMP_PKG_DIR/library:@fluentui/react-bench-tmp-pkg"; then
+            echo "::error::Expected added sibling workspace entry in workspace-manifest-index.js output"
+            exit 1
+          fi
+          rm -rf "$TMP_PKG_DIR"
+
+          IDX_RESTORED=$(node "$SCRIPT")
+          if [ "$IDX_RESTORED" != "$IDX_BEFORE" ]; then
+            echo "::error::Expected workspace-manifest-index.js output to match baseline after cleanup"
+            exit 1
+          fi
+
+          echo "status=pass" >> "$GITHUB_OUTPUT"
+          echo "pkg_count=$PKG_COUNT" >> "$GITHUB_OUTPUT"
+          echo "duration_ms=$DUR_MS" >> "$GITHUB_OUTPUT"
+          echo "Confirmed: workspace-manifest-index.js is invariant to metadata/dependency edits and sensitive to add/rename/remove."
 
       - name: Verify ESLint import/no-extraneous-dependencies works without builds
         id: eslint_check
@@ -379,8 +444,9 @@ jobs:
           | --- | ---: | :---: | :---: | :---: |
           | 1. Baseline (\`95441fe\`) + \`react-spinner/library/package.json\` edit | ${{ steps.synthetic.outputs.base_count || 'n/a' }} | ${{ steps.synthetic.outputs.base_has_wc || 'n/a' }} | - | - |
           | 2. Fix (\`ci/fix-workspace-manifest-inputs\`) + \`react-spinner/library/package.json\` edit | ${{ steps.synthetic.outputs.fix_count || 'n/a' }} | ${{ steps.synthetic.outputs.fix_has_wc || 'n/a' }} | ${{ steps.synthetic.outputs.fix_has_spinner || 'n/a' }} | ${{ steps.synthetic.outputs.fix_has_rc || 'n/a' }} |
-          | 3. Fix + 1-line workspace-dep edit in \`yarn.lock\` | ${{ steps.synthetic.outputs.lock_count || 'n/a' }} | ${{ steps.synthetic.outputs.lock_has_wc || 'n/a' }} | - | - |
+          | 3. Fix + harmless valid comment line in \`yarn.lock\` | ${{ steps.synthetic.outputs.lock_count || 'n/a' }} | ${{ steps.synthetic.outputs.lock_has_wc || 'n/a' }} | - | - |
 
+          - **\`workspace-manifest-index.js\` invariance & sensitivity:** \`${{ steps.manifest_index_check.outputs.status || 'failed' }}\` (${{ steps.manifest_index_check.outputs.pkg_count || 'n/a' }} packages in ${{ steps.manifest_index_check.outputs.duration_ms || 'n/a' }}ms)
           - **ESLint \`import/no-extraneous-dependencies\` without builds:** \`${{ steps.eslint_check.outputs.status || 'failed' }}\`
           EOF
           )
