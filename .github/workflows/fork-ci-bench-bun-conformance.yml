@@ -91,6 +91,15 @@ jobs:
       - name: Run Bun test pilot (--parallel --isolate=modules)
         run: node scripts/fork-bench/run-bun-pilot.mjs
 
+      - name: Verify working tree is clean after temporary patches
+        if: always()
+        run: |
+          git checkout -- \
+            packages/react-components/react-button/library/src/testing/isConformant.ts \
+            packages/react-components/react-table/library/src/testing/isConformant.ts \
+            packages/react-components/react-headless-components-preview/library/src/testing/isConformant.ts
+          git status --short packages/react-components/*/library/src/testing/isConformant.ts
+
   isconformant-batched-pilot:
     if: ${{ github.repository_owner == 'robertpenner' }}
     runs-on: ubuntu-24.04

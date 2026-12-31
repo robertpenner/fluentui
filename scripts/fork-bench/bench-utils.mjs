@@ -280,6 +280,179 @@ export function formatMb(val) {
   return val == null || Number.isNaN(val) ? 'n/a' : `${val.toFixed(1)} MB`;
 }
 
+/**
+ * Unescape Jest 28 `escapeString: true` quote escapes so we can check if a snapshot diff
+ * is purely an `escapeString` formatting delta vs. a real content/DOM difference.
+ */
+function normalizeEscapedQuotes(str) {
+  return String(str ?? '')
+    .replace(/\\\\"/g, '"')
+    .replace(/\\"/g, '"');
+}
+
+function classifyFailureRecord(record) {
+  const joined = record.lines.join('\n');
+  const title = record.title ?? '';
+
+  if (/Path\s+.*?\s+does not exist/i.test(joined) && /isConformant/i.test(joined)) {
+    return 'isConformant-componentPath';
+  }
+
+  const isSnapshot = /toMatch(?:Inline)?Snapshot/i.test(joined);
+  if (isSnapshot) {
+    // Check Expected/Received pair (common for toMatchInlineSnapshot)
+    const expMatch = joined.match(/^\s*Expected:\s*(.+)$/m);
+    const recMatch = joined.match(/^\s*Received:\s*(.+)$/m);
+    if (expMatch && recMatch) {
+      if (normalizeEscapedQuotes(expMatch[1]) === normalizeEscapedQuotes(recMatch[1])) {
+        return 'snapshot-escapeString';
+      }
+      if (/___[a-z0-9]{7}/i.test(recMatch[1])) {
+        return 'snapshot-griffel';
+      }
+      return 'snapshot-other';
+    }
+
+    // Check unified diff lines (`- ...` vs `+ ...`) for external .snap snapshots
+    const minusLines = [];
+    const plusLines = [];
+    for (const line of record.lines) {
+      if (/^-\s/.test(line) && !/^---/.test(line)) {
+        minusLines.push(line.slice(1).trim());
+      } else if (/^\+\s/.test(line) && !/^\+\+\+/.test(line)) {
+        plusLines.push(line.slice(1).trim());
+      }
+    }
+    if (minusLines.length > 0 && minusLines.length === plusLines.length) {
+      const onlyEscapeString = minusLines.every(
+        (mLine, idx) => normalizeEscapedQuotes(mLine) === normalizeEscapedQuotes(plusLines[idx]),
+      );
+      if (onlyEscapeString) {
+        return 'snapshot-escapeString';
+      }
+    }
+    if (plusLines.some(l => /___[a-z0-9]{7}/i.test(l))) {
+      return 'snapshot-griffel';
+    }
+    return 'snapshot-other';
+  }
+
+  if (
+    /overridesWin|make-styles-overrides-win|"className" passed last wins|mergeClasses/i.test(`${title}\n${joined}`)
+  ) {
+    return 'overridesWin';
+  }
+
+  if (/isConformant|react-conformance/i.test(`${title}\n${joined}`)) {
+    return 'isConformant-other';
+  }
+
+  return 'functional-other';
+}
+
+/**
+ * Parse Bun test output into categorized failure records, separating `escapeString` snapshot
+ * diffs from Griffel snapshot diffs, `overridesWin`, `isConformant`, and functional failures.
+ */
+export function categorizeBunFailures(rawOutput) {
+  const text = stripAnsi(rawOutput);
+  const lines = text.split(/\r?\n/);
+
+  const records = [];
+  let currentFile = null;
+  let currentBlock = [];
+
+  const flushDescribeError = () => {
+    if (currentBlock.length === 0) {
+      return;
+    }
+    const header = currentBlock[0] ?? '(unhandled error)';
+    const rec = {
+      kind: 'describe-or-file',
+      file: currentFile,
+      title: header.slice(0, 140),
+      lines: currentBlock,
+    };
+    rec.category = classifyFailureRecord(rec);
+    records.push(rec);
+    currentBlock = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      continue;
+    }
+
+    const groupFileMatch = trimmed.match(/^(?:##\[group\])?((?:\.\/)?src\/[^\s:]+\.(?:test|spec)\.[jt]sx?):$/);
+    if (groupFileMatch) {
+      flushDescribeError();
+      currentFile = groupFileMatch[1];
+      continue;
+    }
+
+    if (trimmed === '##[endgroup]' || trimmed === '##[error]') {
+      continue;
+    }
+
+    if (/^-{5,}$/.test(trimmed)) {
+      flushDescribeError();
+      continue;
+    }
+
+    const failMatch = trimmed.match(/^\(fail\)\s+(.+?)(?:\s+\[[\d.]+(?:ms|s)\])?$/);
+    if (failMatch) {
+      const rec = {
+        kind: 'test',
+        file: currentFile,
+        title: failMatch[1],
+        lines: currentBlock.length > 0 ? currentBlock : [trimmed],
+      };
+      rec.category = classifyFailureRecord(rec);
+      records.push(rec);
+      currentBlock = [];
+      continue;
+    }
+
+    if (/^\((?:pass|skip|todo)\)\s+/.test(trimmed) || /^Ran\s+\d+\s+tests?\s+across\s+\d+\s+files?/i.test(trimmed)) {
+      flushDescribeError();
+      continue;
+    }
+
+    const isErrorStart =
+      /^error:/i.test(trimmed) ||
+      /^(?:SyntaxError|TypeError|ReferenceError|RangeError|AssertionError|Error):/.test(trimmed);
+
+    if (isErrorStart) {
+      flushDescribeError();
+      currentBlock = [rawLine];
+    } else if (currentBlock.length > 0 && currentBlock.length < 40) {
+      currentBlock.push(rawLine);
+    }
+  }
+  flushDescribeError();
+
+  const counts = {};
+  for (const rec of records) {
+    counts[rec.category] = (counts[rec.category] ?? 0) + 1;
+  }
+
+  // Extract `[bun-preload] componentPath resolved via <source>` diagnostic lines if present.
+  const componentPathSources = new Set();
+  for (const line of lines) {
+    const m = line.match(/\[bun-preload\]\s+componentPath resolved via\s+([^:]+):/);
+    if (m) {
+      componentPathSources.add(m[1].trim());
+    }
+  }
+
+  return {
+    records,
+    counts,
+    componentPathSources: [...componentPathSources],
+  };
+}
+
 export function appendStepSummary(markdown) {
   console.log(markdown);
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
