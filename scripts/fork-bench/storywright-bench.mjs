@@ -695,7 +695,7 @@ function buildExecutorTelemetryPatch() {
           var stack = "";
           try {
             stack = (new Error().stack || "")
-              .split("\\n")
+              .split("\\\\n")
               .slice(1, 8)
               .map(function (line) { return line.trim(); })
               .join(" | ");
