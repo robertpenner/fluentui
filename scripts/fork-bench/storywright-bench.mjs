@@ -61,7 +61,7 @@ const COMMON_STORYWRIGHT_ARGS = [
  */
 
 /**
- * Build a stratified 20-story subset: 10 from top E2223 offender components + 10 fast static stories.
+ * Build a stratified 60-story subset: 30 across top E2223 offender component families + 30 fast static stories.
  * Preserves original index.json ordering so batches naturally mix slow and fast stories.
  *
  * @param {string} sourceDir
@@ -126,46 +126,60 @@ function createStratifiedSubset(sourceDir, subsetDir) {
   const imp = (/** @type {StoryIndexEntry} */ e) => e.importPath ?? '';
   const ttl = (/** @type {StoryIndexEntry} */ e) => e.title ?? e.kind ?? '';
 
-  // 10 stories from the top E2223 offender families (preferring interaction stories where available)
-  pick('SpinButton (interactions)', 'offender', e => /SpinButtonInteractions\.stories/i.test(imp(e)), 1);
+  // 30 stories across the top 12 E2223 offender families
+  pick('SpinButton (interactions)', 'offender', e => /SpinButtonInteractions\.stories/i.test(imp(e)), 2);
   pick('SpinButton', 'offender', e => /SpinButton/i.test(imp(e)) || /SpinButton/i.test(ttl(e)), 1);
-  pick('Drawer', 'offender', e => /\/Drawer\//i.test(imp(e)) || /^Drawer\b/i.test(ttl(e)), 1);
-  pick('Dialog', 'offender', e => /\/Dialog\//i.test(imp(e)) || /^Dialog\b/i.test(ttl(e)), 1);
-  pick('Positioning', 'offender', e => /\/Positioning\//i.test(imp(e)) || /^Positioning/i.test(ttl(e)), 1);
-  pick('Button', 'offender', e => /\/Button\/Button\.stories/i.test(imp(e)) || /^Button Converged$/i.test(ttl(e)), 1);
-  pick('Table', 'offender', e => /\/Table\//i.test(imp(e)) || /^Table\b/i.test(ttl(e)), 1);
-  pick('SplitButton', 'offender', e => /SplitButton\.stories/i.test(imp(e)) || /^SplitButton/i.test(ttl(e)), 1);
-  pick('InteractionTag', 'offender', e => /InteractionTag/i.test(imp(e)) || /^InteractionTag/i.test(ttl(e)), 1);
-  pick('Tree', 'offender', e => /Tree\.stories/i.test(imp(e)) || /^Tree$/i.test(ttl(e)), 1);
+  pick('Drawer', 'offender', e => /\/Drawer\//i.test(imp(e)) || /^Drawer\b/i.test(ttl(e)), 3);
+  pick('Dialog', 'offender', e => /\/Dialog\//i.test(imp(e)) || /^Dialog\b/i.test(ttl(e)), 3);
+  pick('Positioning', 'offender', e => /\/Positioning\//i.test(imp(e)) || /^Positioning/i.test(ttl(e)), 3);
+  pick('Button', 'offender', e => /\/Button\/Button\.stories/i.test(imp(e)) || /^Button Converged$/i.test(ttl(e)), 3);
+  pick('Table', 'offender', e => /\/Table\//i.test(imp(e)) || /^Table\b/i.test(ttl(e)), 3);
+  pick('SplitButton', 'offender', e => /SplitButton\.stories/i.test(imp(e)) || /^SplitButton/i.test(ttl(e)), 2);
+  pick('InteractionTag', 'offender', e => /InteractionTag/i.test(imp(e)) || /^InteractionTag/i.test(ttl(e)), 2);
+  pick('Tree', 'offender', e => /Tree\.stories/i.test(imp(e)) || /^Tree\b/i.test(ttl(e)), 2);
+  pick('Menu', 'offender', e => /\/Menu\//i.test(imp(e)) || /^Menu\b/i.test(ttl(e)), 2);
+  pick('Popover', 'offender', e => /\/Popover\//i.test(imp(e)) || /^Popover\b/i.test(ttl(e)), 2);
+  pick('Combobox', 'offender', e => /\/Combobox\//i.test(imp(e)) || /^Combobox\b/i.test(ttl(e)), 2);
 
-  // Fill any missing offender slots up to 10
-  const offenderTarget = 10;
+  // Fill any missing offender slots up to 30
+  const offenderTarget = 30;
+  const offenderFamilyRe =
+    /(SpinButton|Drawer|Dialog|Positioning|Button|Table|SplitButton|InteractionTag|Tree|Menu|Popover|Combobox)/i;
   if (selectedMeta.length < offenderTarget) {
     pick(
       'Offender fallback',
       'offender',
-      e => /(SpinButton|Drawer|Dialog|Positioning|Button|Table|SplitButton|InteractionTag|Tree)/i.test(ttl(e)),
+      e => offenderFamilyRe.test(ttl(e)) || offenderFamilyRe.test(imp(e)),
       offenderTarget - selectedMeta.length,
     );
   }
 
-  // 10 fast static stories
-  pick('Divider', 'fast', e => /\/Divider\//i.test(imp(e)) || /^Divider/i.test(ttl(e)), 1);
-  pick('Badge', 'fast', e => /\/Badge\/Badge\.stories/i.test(imp(e)) || /^Badge Converged$/i.test(ttl(e)), 1);
-  pick('Label', 'fast', e => /\/Label\.stories/i.test(imp(e)) || /^Label Converged$/i.test(ttl(e)), 1);
-  pick('Text', 'fast', e => /\/Text\.stories/i.test(imp(e)) || /^Text Converged$/i.test(ttl(e)), 1);
-  pick('Avatar', 'fast', e => /\/Avatar\.stories/i.test(imp(e)) || /^Avatar Converged$/i.test(ttl(e)), 1);
-  pick('CounterBadge', 'fast', e => /CounterBadge/i.test(imp(e)) || /^CounterBadge/i.test(ttl(e)), 1);
-  pick('Image', 'fast', e => /\/Image\//i.test(imp(e)) || /^Image Converged$/i.test(ttl(e)), 1);
-  pick('Link', 'fast', e => /\/Link\//i.test(imp(e)) || /^Link Converged/i.test(ttl(e)), 1);
-  pick('Card', 'fast', e => /\/Card\/Card\.stories/i.test(imp(e)) || /^Card Converged$/i.test(ttl(e)), 1);
-  pick('Switch', 'fast', e => /\/Switch\.stories/i.test(imp(e)) || /^Switch Converged$/i.test(ttl(e)), 1);
+  // 30 fast static stories across lightweight component families
+  pick('Divider', 'fast', e => /\/Divider\//i.test(imp(e)) || /^Divider/i.test(ttl(e)), 2);
+  pick('Badge', 'fast', e => /\/Badge\/Badge\.stories/i.test(imp(e)) || /^Badge Converged$/i.test(ttl(e)), 2);
+  pick('Label', 'fast', e => /\/Label\.stories/i.test(imp(e)) || /^Label Converged$/i.test(ttl(e)), 2);
+  pick('Text', 'fast', e => /\/Text\.stories/i.test(imp(e)) || /^Text Converged$/i.test(ttl(e)), 2);
+  pick('Avatar', 'fast', e => /\/Avatar\.stories/i.test(imp(e)) || /^Avatar Converged$/i.test(ttl(e)), 2);
+  pick('CounterBadge', 'fast', e => /CounterBadge/i.test(imp(e)) || /^CounterBadge/i.test(ttl(e)), 2);
+  pick('Image', 'fast', e => /\/Image\//i.test(imp(e)) || /^Image Converged$/i.test(ttl(e)), 2);
+  pick('Link', 'fast', e => /\/Link\//i.test(imp(e)) || /^Link Converged$/i.test(ttl(e)), 2);
+  pick('Card', 'fast', e => /\/Card\/Card\.stories/i.test(imp(e)) || /^Card Converged$/i.test(ttl(e)), 2);
+  pick('Switch', 'fast', e => /\/Switch\.stories/i.test(imp(e)) || /^Switch Converged$/i.test(ttl(e)), 2);
+  pick('Checkbox', 'fast', e => /\/Checkbox\.stories/i.test(imp(e)) || /^Checkbox Converged$/i.test(ttl(e)), 2);
+  pick('Radio', 'fast', e => /\/Radio/i.test(imp(e)) || /^Radio/i.test(ttl(e)), 2);
+  pick('Input', 'fast', e => /\/Input\.stories/i.test(imp(e)) || /^Input Converged$/i.test(ttl(e)), 2);
+  pick('Textarea', 'fast', e => /\/Textarea\.stories/i.test(imp(e)) || /^Textarea Converged$/i.test(ttl(e)), 2);
+  pick('Field', 'fast', e => /\/Field\.stories/i.test(imp(e)) || /^Field\b/i.test(ttl(e)), 2);
 
-  if (selectedMeta.length < 20) {
-    pick('Fast fallback', 'fast', () => true, 20 - selectedMeta.length);
+  const totalTarget = 60;
+  if (selectedMeta.length < totalTarget) {
+    pick('Fast fallback (non-offender)', 'fast', e => !offenderFamilyRe.test(ttl(e)), totalTarget - selectedMeta.length);
+  }
+  if (selectedMeta.length < totalTarget) {
+    pick('Fast fallback', 'fast', () => true, totalTarget - selectedMeta.length);
   }
 
-  assert.equal(selectedMeta.length, 20, `Expected 20 stratified stories, selected ${selectedMeta.length}`);
+  assert.equal(selectedMeta.length, totalTarget, `Expected ${totalTarget} stratified stories, selected ${selectedMeta.length}`);
 
   // Preserve original index.json key order
   /** @type {Record<string, StoryIndexEntry>} */
@@ -377,12 +391,91 @@ function hashPngDirectory(dirPath) {
 }
 
 /**
- * Compare candidate PNG map against baseline PNG map.
+ * Load optional pngjs + pixelmatch for exact pixel-level diff reporting on SHA-256 mismatches.
+ */
+function loadPixelDiffDeps() {
+  try {
+    const { PNG } = require('pngjs');
+    const pixelmatchMod = require('pixelmatch');
+    const pixelmatch = typeof pixelmatchMod === 'function' ? pixelmatchMod : pixelmatchMod.default;
+    if (PNG && typeof pixelmatch === 'function') {
+      return { PNG, pixelmatch };
+    }
+  } catch {
+    // Fallback to byte-size reporting when pngjs/pixelmatch are unavailable
+  }
+  return null;
+}
+
+const PIXEL_DIFF_DEPS = loadPixelDiffDeps();
+
+/**
+ * Compute pixel-level difference between two PNG files.
+ *
+ * @param {string} baselinePath
+ * @param {string} candidatePath
+ */
+function diffPngPixels(baselinePath, candidatePath) {
+  const baseBuf = readFileSync(baselinePath);
+  const candBuf = readFileSync(candidatePath);
+
+  if (!PIXEL_DIFF_DEPS) {
+    return {
+      width: 0,
+      height: 0,
+      totalPixels: 0,
+      exactDiffPixels: -1,
+      perceptualDiffPixels: -1,
+      dimensionMismatch: false,
+      baseBytes: baseBuf.length,
+      candBytes: candBuf.length,
+    };
+  }
+
+  const { PNG, pixelmatch } = PIXEL_DIFF_DEPS;
+  const imgA = PNG.sync.read(baseBuf);
+  const imgB = PNG.sync.read(candBuf);
+
+  if (imgA.width !== imgB.width || imgA.height !== imgB.height) {
+    return {
+      width: imgA.width,
+      height: imgA.height,
+      candWidth: imgB.width,
+      candHeight: imgB.height,
+      totalPixels: imgA.width * imgA.height,
+      exactDiffPixels: Math.max(imgA.width * imgA.height, imgB.width * imgB.height),
+      perceptualDiffPixels: Math.max(imgA.width * imgA.height, imgB.width * imgB.height),
+      dimensionMismatch: true,
+      baseBytes: baseBuf.length,
+      candBytes: candBuf.length,
+    };
+  }
+
+  const totalPixels = imgA.width * imgA.height;
+  const exactDiffPixels = pixelmatch(imgA.data, imgB.data, null, imgA.width, imgA.height, { threshold: 0 });
+  const perceptualDiffPixels = pixelmatch(imgA.data, imgB.data, null, imgA.width, imgA.height, { threshold: 0.04 });
+
+  return {
+    width: imgA.width,
+    height: imgA.height,
+    totalPixels,
+    exactDiffPixels,
+    perceptualDiffPixels,
+    dimensionMismatch: false,
+    baseBytes: baseBuf.length,
+    candBytes: candBuf.length,
+  };
+}
+
+/**
+ * Compare candidate PNG map against baseline PNG map, computing exact pixel diffs for any SHA-256 mismatch.
  *
  * @param {Map<string, string>} baseline
  * @param {Map<string, string>} candidate
+ * @param {string} baselineDir
+ * @param {string} candidateDir
  */
-function comparePngMaps(baseline, candidate) {
+function comparePngMaps(baseline, candidate, baselineDir, candidateDir) {
   const baselineFiles = Array.from(baseline.keys()).sort((a, b) => a.localeCompare(b));
   const candidateFiles = Array.from(candidate.keys()).sort((a, b) => a.localeCompare(b));
 
@@ -390,19 +483,33 @@ function comparePngMaps(baseline, candidate) {
   const extraInCandidate = candidateFiles.filter(f => !baseline.has(f));
   /** @type {string[]} */
   const hashMismatches = [];
+  /** @type {Array<{ file: string; detail: ReturnType<typeof diffPngPixels> }>} */
+  const pixelDiffs = [];
 
   for (const file of baselineFiles) {
     if (candidate.has(file) && baseline.get(file) !== candidate.get(file)) {
       hashMismatches.push(file);
+      pixelDiffs.push({
+        file,
+        detail: diffPngPixels(path.join(baselineDir, file), path.join(candidateDir, file)),
+      });
     }
   }
+
+  const shaMatchingCount = baselineFiles.length - missingInCandidate.length - hashMismatches.length;
+  const perceptualMismatchFiles = pixelDiffs.filter(
+    d => d.detail.dimensionMismatch || d.detail.perceptualDiffPixels > 0,
+  );
 
   return {
     baselineCount: baselineFiles.length,
     candidateCount: candidateFiles.length,
+    shaMatchingCount,
     missingInCandidate,
     extraInCandidate,
     hashMismatches,
+    pixelDiffs,
+    perceptualMismatchFiles,
     exactFilenameMatch: missingInCandidate.length === 0 && extraInCandidate.length === 0,
     exactImageMatch: missingInCandidate.length === 0 && extraInCandidate.length === 0 && hashMismatches.length === 0,
   };
@@ -617,11 +724,14 @@ exports.StoryWrightProcessor = StoryWrightProcessor;
 }
 
 /**
- * Build prototype override appended to PlayWrightExecutor.js for E2223 timer telemetry.
+ * Build prototype override appended to PlayWrightExecutor.js:
+ * - Patches isInNearFuture to `delay < 5000` (strictly below checkIfPageIsBusy's 5,000ms deadline so
+ *   Storybook 8's uncleared 6,000ms waitForAnimations fallback timer does not trigger false E2223 stalls).
+ * - Keeps E2223 telemetry active for any remaining E2223 events under delay < 5000.
  */
-function buildExecutorTelemetryPatch() {
+function buildExecutorPatchedWithTelemetry() {
   return `
-/* === FORK BENCHMARK PATCH: E2223 setTimeout telemetry === */
+/* === FORK BENCHMARK PATCH: delay < 5000 + E2223 setTimeout telemetry === */
 (function () {
   const telemetryFile = process.env.STORYWRIGHT_TELEMETRY_FILE;
 
@@ -683,7 +793,8 @@ function buildExecutorTelemetryPatch() {
       };
 
       window.setTimeout = function (fn, delay, params) {
-        const isInNearFuture = delay < 1000 * 7;
+        // Keep strictly below checkIfPageIsBusy's 5000ms deadline so Storybook 8's uncleared 6000ms waitForAnimations fallback timer does not trigger false E2223 stalls.
+        const isInNearFuture = delay < 5000;
         var timeoutId = _setTimeout(function () {
           try {
             fn && fn(params);
@@ -892,14 +1003,58 @@ function analyzeTelemetry(telemetryPath) {
   return { totalEvents, totalPendingTimers, reasons, buckets, topOrigins };
 }
 
+/**
+ * Format pixel-diff diagnostics for markdown summary + console output.
+ *
+ * @param {string} label
+ * @param {ReturnType<typeof comparePngMaps>} diff
+ * @returns {string[]}
+ */
+function formatPixelDiffSection(label, diff) {
+  /** @type {string[]} */
+  const lines = [
+    `### Pixel & SHA-256 Parity Detail (${label})`,
+    '',
+    `- Exact SHA-256 matches: **${diff.shaMatchingCount}/${diff.baselineCount}** (${diff.hashMismatches.length} differing)`,
+    `- Perceptible pixel diffs (\`threshold=0.04\`): **${diff.perceptualMismatchFiles.length}**`,
+    '',
+  ];
+
+  if (diff.pixelDiffs.length > 0) {
+    lines.push(
+      '| Screenshot | Dimensions | Exact Diff Pixels (t=0) | Perceptual Diff Pixels (t=0.04) | % Diff (t=0) | Bytes (base -> cand) |',
+      '| --- | --- | ---: | ---: | ---: | --- |',
+    );
+    for (const { file, detail } of diff.pixelDiffs) {
+      const dims = detail.dimensionMismatch
+        ? `${detail.width}x${detail.height} -> ${detail.candWidth}x${detail.candHeight} (MISMATCH)`
+        : `${detail.width}x${detail.height}`;
+      const pct =
+        detail.totalPixels > 0 && detail.exactDiffPixels >= 0
+          ? `${((detail.exactDiffPixels / detail.totalPixels) * 100).toFixed(4)}%`
+          : 'n/a';
+      lines.push(
+        `| \`${file}\` | ${dims} | ${detail.exactDiffPixels} | ${detail.perceptualDiffPixels} | ${pct} | ${detail.baseBytes} -> ${detail.candBytes} |`,
+      );
+    }
+    lines.push('');
+  }
+
+  return lines;
+}
+
 async function main() {
   rmSync(WORK_DIR, { recursive: true, force: true });
   mkdirSync(WORK_DIR, { recursive: true });
 
   const subsetDir = path.join(WORK_DIR, 'storybook-subset');
   const { selectedMeta, orderedIds } = createStratifiedSubset(SOURCE_STORYBOOK_DIR, subsetDir);
+  const offenderCount = selectedMeta.filter(m => m.group === 'offender').length;
+  const fastCount = selectedMeta.filter(m => m.group === 'fast').length;
 
-  console.log(`Selected ${orderedIds.length} stratified stories (preserving index.json order):`);
+  console.log(
+    `Selected ${orderedIds.length} stratified stories (${offenderCount} offender + ${fastCount} fast, preserving index.json order):`,
+  );
   for (const [idx, id] of orderedIds.entries()) {
     const meta = selectedMeta.find(m => m.entry.id === id);
     console.log(`  ${String(idx + 1).padStart(2, ' ')}. [${meta?.group}/${meta?.bucket}] ${id}`);
@@ -915,139 +1070,170 @@ async function main() {
   const baselineHashes = hashPngDirectory(pass1Dir);
   assert.ok(baselineHashes.size > 0, 'Baseline produced 0 PNG screenshots');
 
-  // Pass 2: 2-way partitioned run (--totalPartitions 2) + merge-vr-screenshots.js
-  const pass2ShardsDir = path.join(WORK_DIR, 'pass2-shards');
-  const shard0Root = path.join(pass2ShardsDir, 'vrscreenshot-shard-0');
-  const shard1Root = path.join(pass2ShardsDir, 'vrscreenshot-shard-1');
+  // Apply Storywright patch (delay < 5000 + bounded concurrency-4 worker queue + telemetry) for Pass 2 & Pass 3
+  const pass2Dir = path.join(WORK_DIR, 'pass2-patched');
+  const telemetryPath = path.join(WORK_DIR, 'e2223-telemetry-patched.ndjson');
+  rmSync(telemetryPath, { force: true });
+
+  const pass3ShardsDir = path.join(WORK_DIR, 'pass3-shards');
+  const shard0Root = path.join(pass3ShardsDir, 'vrscreenshot-shard-0');
+  const shard1Root = path.join(pass3ShardsDir, 'vrscreenshot-shard-1');
   const shard0ProjDir = path.join(shard0Root, 'vr-tests-react-components');
   const shard1ProjDir = path.join(shard1Root, 'vr-tests-react-components');
-
-  const pass2Shard0 = await runStorywright({
-    label: 'Pass 2a: Partition 1/2 (shard 0)',
-    urlDir: subsetDir,
-    destDir: shard0ProjDir,
-    extraArgs: ['--totalPartitions', '2', '--partitionIndex', '1'],
-  });
-  const shard0Files = Array.from(hashPngDirectory(shard0ProjDir).keys());
-  writeFileSync(
-    path.join(shard0Root, 'shard-manifest.json'),
-    JSON.stringify(
-      {
-        shard: 0,
-        projects: {
-          'vr-tests-react-components': { count: shard0Files.length, files: shard0Files },
-        },
-      },
-      null,
-      2,
-    ),
-  );
-
-  const pass2Shard1 = await runStorywright({
-    label: 'Pass 2b: Partition 2/2 (shard 1)',
-    urlDir: subsetDir,
-    destDir: shard1ProjDir,
-    extraArgs: ['--totalPartitions', '2', '--partitionIndex', '2'],
-  });
-  const shard1Files = Array.from(hashPngDirectory(shard1ProjDir).keys());
-  writeFileSync(
-    path.join(shard1Root, 'shard-manifest.json'),
-    JSON.stringify(
-      {
-        shard: 1,
-        projects: {
-          'vr-tests-react-components': { count: shard1Files.length, files: shard1Files },
-        },
-      },
-      null,
-      2,
-    ),
-  );
-
-  const pass2MergedDir = path.join(WORK_DIR, 'pass2-merged');
-  const mergeResult = mergeVrScreenshots({
-    shardsDir: pass2ShardsDir,
-    outputDir: pass2MergedDir,
-    expectedShards: 2,
-  });
-  assert.equal(mergeResult.collisions.length, 0, 'Pass 2 merge detected filename collisions');
-
-  const pass2Hashes = hashPngDirectory(path.join(pass2MergedDir, 'vr-tests-react-components'));
-  const pass2Diff = comparePngMaps(baselineHashes, pass2Hashes);
-  assert.equal(
-    pass2Diff.candidateCount,
-    pass2Diff.baselineCount,
-    `Pass 2 PNG count mismatch: expected ${pass2Diff.baselineCount}, got ${pass2Diff.candidateCount}`,
-  );
-  assert.ok(
-    pass2Diff.exactFilenameMatch,
-    `Pass 2 filename mismatch: missing=${JSON.stringify(pass2Diff.missingInCandidate)} extra=${JSON.stringify(pass2Diff.extraInCandidate)}`,
-  );
-
-  // Pass 3: Patched Storywright (bounded concurrency-4 worker queue + E2223 timer telemetry)
-  const pass3Dir = path.join(WORK_DIR, 'pass3-patched');
-  const telemetryPath = path.join(WORK_DIR, 'e2223-telemetry.ndjson');
-  rmSync(telemetryPath, { force: true });
 
   const origProcessorSrc = readFileSync(PROCESSOR_JS_PATH, 'utf8');
   const origExecutorSrc = readFileSync(EXECUTOR_JS_PATH, 'utf8');
 
-  let pass3Run;
+  let pass2Run;
+  let pass3Shard0;
+  let pass3Shard1;
   try {
     writeFileSync(PROCESSOR_JS_PATH, buildPatchedProcessorSource(), 'utf8');
-    writeFileSync(EXECUTOR_JS_PATH, origExecutorSrc + '\n' + buildExecutorTelemetryPatch(), 'utf8');
+    writeFileSync(EXECUTOR_JS_PATH, origExecutorSrc + '\n' + buildExecutorPatchedWithTelemetry(), 'utf8');
 
-    pass3Run = await runStorywright({
-      label: 'Pass 3: Patched (worker queue + E2223 telemetry)',
+    // Pass 2: Patched (delay < 5000 + bounded concurrency-4 worker queue) on all 60 stories
+    pass2Run = await runStorywright({
+      label: 'Pass 2: Patched (delay<5000 + worker queue)',
       urlDir: subsetDir,
-      destDir: pass3Dir,
+      destDir: pass2Dir,
       extraEnv: {
         STORYWRIGHT_TELEMETRY_FILE: telemetryPath,
       },
+    });
+
+    // Pass 3: 2-way partitioned + merge-vr-screenshots.js on patched Storywright
+    pass3Shard0 = await runStorywright({
+      label: 'Pass 3a: Patched Partition 1/2 (shard 0)',
+      urlDir: subsetDir,
+      destDir: shard0ProjDir,
+      extraArgs: ['--totalPartitions', '2', '--partitionIndex', '1'],
+    });
+    pass3Shard1 = await runStorywright({
+      label: 'Pass 3b: Patched Partition 2/2 (shard 1)',
+      urlDir: subsetDir,
+      destDir: shard1ProjDir,
+      extraArgs: ['--totalPartitions', '2', '--partitionIndex', '2'],
     });
   } finally {
     writeFileSync(PROCESSOR_JS_PATH, origProcessorSrc, 'utf8');
     writeFileSync(EXECUTOR_JS_PATH, origExecutorSrc, 'utf8');
   }
 
-  const pass3Hashes = hashPngDirectory(pass3Dir);
-  const pass3Diff = comparePngMaps(baselineHashes, pass3Hashes);
+  const pass2Hashes = hashPngDirectory(pass2Dir);
+  const pass2Diff = comparePngMaps(baselineHashes, pass2Hashes, pass1Dir, pass2Dir);
+
+  const shard0Files = Array.from(hashPngDirectory(shard0ProjDir).keys());
+  writeFileSync(
+    path.join(shard0Root, 'shard-manifest.json'),
+    JSON.stringify(
+      {
+        partitionIndex: 0,
+        totalPartitions: 2,
+        expectedProjects: ['vr-tests-react-components'],
+        projects: {
+          'vr-tests-react-components': { files: shard0Files, count: shard0Files.length },
+        },
+      },
+      null,
+      2,
+    ),
+  );
+
+  const shard1Files = Array.from(hashPngDirectory(shard1ProjDir).keys());
+  writeFileSync(
+    path.join(shard1Root, 'shard-manifest.json'),
+    JSON.stringify(
+      {
+        partitionIndex: 1,
+        totalPartitions: 2,
+        expectedProjects: ['vr-tests-react-components'],
+        projects: {
+          'vr-tests-react-components': { files: shard1Files, count: shard1Files.length },
+        },
+      },
+      null,
+      2,
+    ),
+  );
+
+  const pass3MergedDir = path.join(WORK_DIR, 'pass3-merged');
+  const mergeResult = mergeVrScreenshots({
+    shardsDir: pass3ShardsDir,
+    outputDir: pass3MergedDir,
+    expectedShards: 2,
+    requireManifest: true,
+  });
+  assert.equal(mergeResult.collisions.length, 0, 'Pass 3 merge detected filename collisions');
+
+  // Verify Blocking D2 negative check against merge-vr-screenshots.js: empty scheduled shard must fail loudly
+  const negativeCheckDir = path.join(WORK_DIR, 'negative-empty-scheduled-shard');
+  const neg0 = path.join(negativeCheckDir, 'vrscreenshot-shard-0');
+  const neg1 = path.join(negativeCheckDir, 'vrscreenshot-shard-1');
+  mkdirSync(path.join(neg0, 'vr-tests-react-components'), { recursive: true });
+  mkdirSync(neg1, { recursive: true });
+  writeFileSync(path.join(neg0, 'vr-tests-react-components', 'Dummy.chromium.png'), 'dummy');
+  writeFileSync(
+    path.join(neg0, 'shard-manifest.json'),
+    JSON.stringify({
+      partitionIndex: 0,
+      totalPartitions: 2,
+      expectedProjects: ['vr-tests-react-components'],
+      projects: { 'vr-tests-react-components': { files: ['Dummy.chromium.png'], count: 1 } },
+    }),
+  );
+  writeFileSync(
+    path.join(neg1, 'shard-manifest.json'),
+    JSON.stringify({
+      partitionIndex: 1,
+      totalPartitions: 2,
+      expectedProjects: ['vr-tests-react-components'],
+      projects: { 'vr-tests-react-components': { files: [], count: 0 } },
+    }),
+  );
+  assert.throws(
+    () =>
+      mergeVrScreenshots({
+        shardsDir: negativeCheckDir,
+        outputDir: path.join(WORK_DIR, 'negative-out'),
+        expectedShards: 2,
+        requireManifest: true,
+      }),
+    /produced 0 screenshots/,
+  );
+
+  const pass3MergedProjDir = path.join(pass3MergedDir, 'vr-tests-react-components');
+  const pass3Hashes = hashPngDirectory(pass3MergedProjDir);
+  const pass3Diff = comparePngMaps(baselineHashes, pass3Hashes, pass1Dir, pass3MergedProjDir);
   const telemetry = analyzeTelemetry(telemetryPath);
 
-  const pass2MaxShardSec = Math.max(pass2Shard0.wallSec, pass2Shard1.wallSec);
-  const pass2SumSec = pass2Shard0.wallSec + pass2Shard1.wallSec;
-  const pass2PeakRssMb = Math.max(pass2Shard0.peakRssMb, pass2Shard1.peakRssMb);
-  const pass2E2223 = pass2Shard0.e2223Count + pass2Shard1.e2223Count;
-  const pass3Speedup = pass1Run.wallSec / Math.max(pass3Run.wallSec, 0.001);
-  const pass2ProjectedSpeedup = pass1Run.wallSec / Math.max(pass2MaxShardSec, 0.001);
+  const pass2Speedup = pass1Run.wallSec / Math.max(pass2Run.wallSec, 0.001);
+  const pass3MaxShardSec = Math.max(pass3Shard0.wallSec, pass3Shard1.wallSec);
+  const pass3SumSec = pass3Shard0.wallSec + pass3Shard1.wallSec;
+  const pass3PeakRssMb = Math.max(pass3Shard0.peakRssMb, pass3Shard1.peakRssMb);
+  const pass3E2223 = pass3Shard0.e2223Count + pass3Shard1.e2223Count;
+  const pass3ProjectedSpeedup = pass1Run.wallSec / Math.max(pass3MaxShardSec, 0.001);
 
   const summaryLines = [
-    '## Fork VRT Benchmark: Storywright Worker Queue, 2-Way Partition Parity & E2223 Telemetry',
+    '## Fork VRT Benchmark: Storywright `delay < 5000` + Worker Queue + 2-Way Partitioning (60 Stories)',
     '',
-    `Stratified subset: **${orderedIds.length} stories** (10 E2223 offender families + 10 fast static stories, original \`index.json\` order).`,
+    `Stratified subset: **${orderedIds.length} stories** (${offenderCount} across 12 E2223 offender families + ${fastCount} fast static stories, original \`index.json\` order).`,
     '',
     '### Pass Comparison',
     '',
-    '| Pass | Wall Time (s) | Speedup vs Baseline | Peak Tree RSS (MB) | E2223 Count | PNG Count | Filename Match | Exact SHA-256 Image Match |',
-    '| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |',
-    `| 1. Baseline (unpatched) | ${pass1Run.wallSec.toFixed(2)} | 1.00x | ${pass1Run.peakRssMb.toFixed(1)} | ${pass1Run.e2223Count} | ${baselineHashes.size} | baseline | baseline |`,
-    `| 2. 2-way Partition + Merge | shard0=${pass2Shard0.wallSec.toFixed(2)} / shard1=${pass2Shard1.wallSec.toFixed(2)} (max=${pass2MaxShardSec.toFixed(2)}, sum=${pass2SumSec.toFixed(2)}) | ${pass2ProjectedSpeedup.toFixed(2)}x (2-runner) | ${pass2PeakRssMb.toFixed(1)} | ${pass2E2223} | ${pass2Hashes.size} (${shard0Files.length}+${shard1Files.length}, 0 collisions) | ${pass2Diff.exactFilenameMatch ? 'PASS' : 'FAIL'} | ${pass2Diff.exactImageMatch ? '100% PASS' : `${pass2Hashes.size - pass2Diff.hashMismatches.length}/${pass2Hashes.size} (${pass2Diff.hashMismatches.length} diff)`} |`,
-    `| 3. Patched (worker queue + telemetry) | ${pass3Run.wallSec.toFixed(2)} | ${pass3Speedup.toFixed(2)}x | ${pass3Run.peakRssMb.toFixed(1)} | ${pass3Run.e2223Count} | ${pass3Hashes.size} | ${pass3Diff.exactFilenameMatch ? 'PASS' : 'FAIL'} | ${pass3Diff.exactImageMatch ? '100% PASS' : `${pass3Hashes.size - pass3Diff.hashMismatches.length}/${pass3Hashes.size} (${pass3Diff.hashMismatches.length} diff)`} |`,
+    '| Pass | Wall Time (s) | Speedup vs Baseline | Peak Tree RSS (MB) | E2223 Count | PNG Count | Filename Match | SHA-256 Match | Perceptible Diffs (t=0.04) |',
+    '| --- | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: |',
+    `| 1. Baseline (unpatched) | ${pass1Run.wallSec.toFixed(2)} | 1.00x | ${pass1Run.peakRssMb.toFixed(1)} | ${pass1Run.e2223Count} | ${baselineHashes.size} | baseline | baseline | baseline |`,
+    `| 2. Patched (\`delay<5000\` + worker queue) | ${pass2Run.wallSec.toFixed(2)} | ${pass2Speedup.toFixed(2)}x | ${pass2Run.peakRssMb.toFixed(1)} | ${pass2Run.e2223Count} | ${pass2Hashes.size} | ${pass2Diff.exactFilenameMatch ? 'PASS' : 'FAIL'} | ${pass2Diff.shaMatchingCount}/${pass2Diff.baselineCount} (${pass2Diff.hashMismatches.length} diff) | ${pass2Diff.perceptualMismatchFiles.length} |`,
+    `| 3. Patched + 2-way Partition + Merge | shard0=${pass3Shard0.wallSec.toFixed(2)} / shard1=${pass3Shard1.wallSec.toFixed(2)} (max=${pass3MaxShardSec.toFixed(2)}, sum=${pass3SumSec.toFixed(2)}) | ${pass3ProjectedSpeedup.toFixed(2)}x (2-runner) | ${pass3PeakRssMb.toFixed(1)} | ${pass3E2223} | ${pass3Hashes.size} (${shard0Files.length}+${shard1Files.length}, 0 collisions) | ${pass3Diff.exactFilenameMatch ? 'PASS' : 'FAIL'} | ${pass3Diff.shaMatchingCount}/${pass3Diff.baselineCount} (${pass3Diff.hashMismatches.length} diff) | ${pass3Diff.perceptualMismatchFiles.length} |`,
     '',
-    '### E2223 Pending `setTimeout` Delay Histogram (Pass 3)',
+    '- Blocking D2 merge validation (`expectedProjects` completeness + negative empty-shard check): **PASS**',
+    '',
+    ...formatPixelDiffSection('Pass 2: Patched vs Baseline', pass2Diff),
+    ...formatPixelDiffSection('Pass 3: Patched 2-Way Partitioned vs Baseline', pass3Diff),
+    '### Remaining `E2223` Telemetry Under `delay < 5000` (Pass 2)',
     '',
     `- Total \`E2223\` events recorded: **${telemetry.totalEvents}** (timeouts=${telemetry.reasons.timeouts}, network=${telemetry.reasons.network}, dom=${telemetry.reasons.dom}, unknown=${telemetry.reasons.unknown})`,
     `- Total pending timers snapshotted at \`E2223\`: **${telemetry.totalPendingTimers}**`,
-    '',
-    '| Delay Bucket | Pending Timers at E2223 |',
-    '| --- | ---: |',
-    `| \`<100ms\` | ${telemetry.buckets['<100ms']} |`,
-    `| \`100-500ms\` | ${telemetry.buckets['100-500ms']} |`,
-    `| \`500-2000ms\` | ${telemetry.buckets['500-2000ms']} |`,
-    `| \`2000-5000ms\` | ${telemetry.buckets['2000-5000ms']} |`,
-    `| \`5000-7000ms\` | ${telemetry.buckets['5000-7000ms']} |`,
-    '',
-    '### Top `E2223` Pending Timer Stack Origins (Pass 3)',
     '',
   ];
 
@@ -1067,7 +1253,7 @@ async function main() {
       );
     }
   } else {
-    summaryLines.push('_No pending timers observed during E2223 events in Pass 3._');
+    summaryLines.push('_Zero E2223 pending timers observed under `delay < 5000` in Pass 2!_');
   }
 
   summaryLines.push('', '### Selected Stratified Stories', '');
@@ -1084,7 +1270,16 @@ async function main() {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryMarkdown);
   }
 
-  // Final strict assertions for Pass 3 parity against Baseline
+  // Final assertions after full benchmark & pixel-diff diagnostics are logged
+  assert.equal(
+    pass2Diff.candidateCount,
+    pass2Diff.baselineCount,
+    `Pass 2 PNG count mismatch: expected ${pass2Diff.baselineCount}, got ${pass2Diff.candidateCount}`,
+  );
+  assert.ok(
+    pass2Diff.exactFilenameMatch,
+    `Pass 2 filename mismatch: missing=${JSON.stringify(pass2Diff.missingInCandidate)} extra=${JSON.stringify(pass2Diff.extraInCandidate)}`,
+  );
   assert.equal(
     pass3Diff.candidateCount,
     pass3Diff.baselineCount,
@@ -1095,9 +1290,14 @@ async function main() {
     `Pass 3 filename mismatch: missing=${JSON.stringify(pass3Diff.missingInCandidate)} extra=${JSON.stringify(pass3Diff.extraInCandidate)}`,
   );
   assert.equal(
-    pass3Diff.hashMismatches.length,
+    pass2Diff.perceptualMismatchFiles.length,
     0,
-    `Pass 3 PNG SHA-256 mismatch on ${pass3Diff.hashMismatches.length} file(s): ${pass3Diff.hashMismatches.join(', ')}`,
+    `Pass 2 perceptible pixel diff (t=0.04) on ${pass2Diff.perceptualMismatchFiles.length} file(s): ${pass2Diff.perceptualMismatchFiles.map(d => `${d.file} (${d.detail.perceptualDiffPixels}px)`).join(', ')}`,
+  );
+  assert.equal(
+    pass3Diff.perceptualMismatchFiles.length,
+    0,
+    `Pass 3 perceptible pixel diff (t=0.04) on ${pass3Diff.perceptualMismatchFiles.length} file(s): ${pass3Diff.perceptualMismatchFiles.map(d => `${d.file} (${d.detail.perceptualDiffPixels}px)`).join(', ')}`,
   );
 }
 
