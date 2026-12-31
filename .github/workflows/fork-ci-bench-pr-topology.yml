@@ -218,3 +218,164 @@ jobs:
             }
           EOF
           exit "$ec"
+
+  validate-pr-workflow:
+    if: ${{ github.repository_owner == 'robertpenner' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Validate pr.yml structure, gate scripts, and project.json cache configs
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install -q --break-system-packages pyyaml
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys, yaml
+
+          # 1. Validate project.json caching configs
+          with open("packages/react-components/react-storybook-addon-playground/project.json") as f:
+              pg = json.load(f)
+          bp = pg["targets"]["build-playground"]
+          assert bp.get("cache") is True, f"build-playground missing cache: true: {bp}"
+          assert "{projectRoot}/dist/playground" in bp.get("outputs", []), f"build-playground outputs: {bp}"
+          assert bp.get("inputs"), f"build-playground missing inputs: {bp}"
+
+          with open("apps/public-docsite/project.json") as f:
+              pd = json.load(f)
+          pb = pd["targets"]["prebundle"]
+          assert pb.get("cache") is True, f"prebundle missing cache: true: {pb}"
+          for expected_out in ("{projectRoot}/lib", "{projectRoot}/lib-commonjs", "{projectRoot}/src/**/*.scss.ts"):
+              assert expected_out in pb.get("outputs", []), f"prebundle missing output {expected_out}: {pb}"
+          assert pb.get("inputs"), f"prebundle missing inputs: {pb}"
+
+          # 2. Validate .github/workflows/pr.yml structure and stable check names
+          with open(".github/workflows/pr.yml") as f:
+              wf = yaml.safe_load(f)
+          jobs = wf["jobs"]
+
+          assert "react-major-versions-integration-matrix" in jobs
+          expected_matrix_name = "react-major-versions-integration (React $" + "{{ matrix.react-version }})"
+          assert jobs["react-major-versions-integration-matrix"]["name"] == expected_matrix_name
+
+          rit_gate = jobs["react-major-versions-integration"]
+          assert rit_gate["name"] == "react-major-versions-integration"
+          assert rit_gate["needs"] == ["react-major-versions-integration-matrix"]
+          assert "always()" in rit_gate["if"] and "github.repository_owner == 'microsoft'" in rit_gate["if"]
+
+          assert "e2e-react" in jobs
+          assert "e2e-web-components" in jobs
+
+          e2e_gate = jobs["e2e"]
+          assert e2e_gate["name"] == "e2e"
+          assert e2e_gate["needs"] == ["e2e-react", "e2e-web-components"]
+          assert "always()" in e2e_gate["if"] and "github.repository_owner == 'microsoft'" in e2e_gate["if"]
+
+          # 3. bash -n on every embedded shell script
+          for job_id, job in jobs.items():
+              for idx, step in enumerate(job.get("steps", [])):
+                  script = step.get("run")
+                  if not script:
+                      continue
+                  sanitized = re.sub(r"\$\{\{[^}]*\}\}", "GHA_EXPR", script)
+                  res = subprocess.run(["bash", "-n"], input=sanitized, text=True, capture_output=True)
+                  if res.returncode != 0:
+                      print(f"bash -n failed in {job_id} step {idx}: {res.stderr}", file=sys.stderr)
+                      sys.exit(1)
+
+          # 4. Unit-test aggregate gate scripts across all GitHub Actions result states
+          rit_script = rit_gate["steps"][0]["run"]
+          for val, expected in [("success", 0), ("failure", 1), ("cancelled", 1), ("skipped", 1), ("", 1)]:
+              env = dict(os.environ, MATRIX_RESULT=val)
+              res = subprocess.run(["bash", "-e"], input=rit_script, text=True, env=env, capture_output=True)
+              assert res.returncode == expected, f"RIT gate failed for {val}: rc={res.returncode}"
+
+          e2e_script = e2e_gate["steps"][0]["run"]
+          for r1, r2, expected in [
+              ("success", "success", 0),
+              ("success", "skipped", 0),
+              ("skipped", "success", 0),
+              ("failure", "success", 1),
+              ("success", "failure", 1),
+              ("cancelled", "success", 1),
+              ("success", "cancelled", 1),
+          ]:
+              env = dict(os.environ, E2E_REACT_RESULT=r1, E2E_WC_RESULT=r2)
+              res = subprocess.run(["bash", "-e"], input=e2e_script, text=True, env=env, capture_output=True)
+              assert res.returncode == expected, f"E2E gate failed for ({r1}, {r2}): rc={res.returncode}"
+
+          print("All pr.yml structure, bash -n, gate logic, and project.json cache checks passed.")
+          PY
+
+  verify-nx-prereq-cache:
+    if: ${{ github.repository_owner == 'robertpenner' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CYPRESS_INSTALL_BINARY: '0'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          cache: 'yarn'
+          node-version: '22'
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Verify build-playground Nx local cache hit and output restore
+        run: |
+          set -euo pipefail
+          echo "=== Cold run: react-storybook-addon-playground:build ==="
+          yarn nx run react-storybook-addon-playground:build --parallel=4
+
+          echo "=== Warm run (outputs present): react-storybook-addon-playground:build-playground ==="
+          warm_out=$(yarn nx run react-storybook-addon-playground:build-playground 2>&1)
+          printf '%s\n' "$warm_out"
+          printf '%s\n' "$warm_out" | grep -Eq '\[local cache\]|\[existing outputs match the cache'
+
+          echo "=== Clean output restore run: react-storybook-addon-playground:build-playground ==="
+          rm -rf packages/react-components/react-storybook-addon-playground/dist/playground
+          restore_out=$(yarn nx run react-storybook-addon-playground:build-playground 2>&1)
+          printf '%s\n' "$restore_out"
+          printf '%s\n' "$restore_out" | grep -Fq '[local cache]'
+          test -f packages/react-components/react-storybook-addon-playground/dist/playground/playground.html
+          test -f packages/react-components/react-storybook-addon-playground/dist/playground/playground-shell.json
+          echo "build-playground cache hit and output restore verified."
+
+      - name: Verify prebundle Nx local cache hit, output restore, and downstream type-check
+        run: |
+          set -euo pipefail
+          echo "=== Cold run: public-docsite:prebundle ==="
+          yarn nx run public-docsite:prebundle --parallel=4
+
+          echo "=== Warm run (outputs present): public-docsite:prebundle ==="
+          warm_out=$(yarn nx run public-docsite:prebundle 2>&1)
+          printf '%s\n' "$warm_out"
+          printf '%s\n' "$warm_out" | grep -Eq '\[local cache\]|\[existing outputs match the cache'
+
+          echo "=== Clean output restore run: public-docsite:prebundle ==="
+          rm -rf apps/public-docsite/lib apps/public-docsite/lib-commonjs
+          find apps/public-docsite/src -name '*.scss.ts' -delete
+          restore_out=$(yarn nx run public-docsite:prebundle 2>&1)
+          printf '%s\n' "$restore_out"
+          printf '%s\n' "$restore_out" | grep -Fq '[local cache]'
+          test -f apps/public-docsite/lib/root.js
+          test -f apps/public-docsite/lib-commonjs/root.js
+          test -f apps/public-docsite/src/styles/styles.scss.ts
+
+          echo "=== Verify downstream type-check succeeds on cache-restored prebundle outputs ==="
+          yarn nx run public-docsite:type-check
+          echo "prebundle cache hit, output restore, and downstream type-check verified."
+
+          cat <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ### Nx Prerequisite Cache Verification
+
+          | Target | Warm Cache Hit | Clean Restore `[local cache]` | Restored Outputs Verified |
+          | --- | --- | --- | --- |
+          | `react-storybook-addon-playground:build-playground` | PASS | PASS | `dist/playground/{playground.html,playground-shell.json}` |
+          | `public-docsite:prebundle` | PASS | PASS | `lib/root.js`, `lib-commonjs/root.js`, `src/styles/styles.scss.ts` + `type-check` |
+          EOF
