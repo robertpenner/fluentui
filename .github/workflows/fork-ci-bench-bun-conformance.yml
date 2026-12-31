@@ -1,0 +1,125 @@
+name: Fork CI Bench - Bun 1.5 & Batched isConformant
+
+on:
+  push:
+    branches:
+      - ci-exp/bun-test-and-isconformant
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CYPRESS_INSTALL_BINARY: '0'
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+jobs:
+  jest-baseline:
+    if: ${{ github.repository_owner == 'robertpenner' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: 'yarn'
+
+      - name: Runner hardware & tool versions
+        run: |
+          echo "CPUs: $(nproc)"
+          free -h
+          node --version
+          yarn --version
+          /usr/bin/time --version || true
+
+      - name: Install dependencies
+        run: CYPRESS_INSTALL_BINARY=0 PUPPETEER_SKIP_DOWNLOAD=true yarn install --immutable
+
+      - name: Build a11y-testing prerequisite for react-button
+        run: yarn nx run a11y-testing:build
+
+      - name: Run Jest baseline (--maxWorkers=1 and --maxWorkers=2)
+        run: node scripts/fork-bench/run-jest-baseline.mjs
+
+  bun-1-5-test-pilot:
+    name: bun-1.5-test-pilot
+    if: ${{ github.repository_owner == 'robertpenner' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: 'yarn'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Verify Bun version (>= 1.5) & runner hardware
+        run: |
+          echo "CPUs: $(nproc)"
+          free -h
+          BUN_VER="$(bun --version)"
+          echo "Bun version: ${BUN_VER}"
+          node -e '
+            const v = process.argv[1].split(".").map(Number);
+            const ok = v[0] > 1 || (v[0] === 1 && v[1] >= 5);
+            console.log(`Bun >= 1.5 check: ${ok ? "PASS" : "WARN (older than 1.5)"} (${process.argv[1]})`);
+          ' "${BUN_VER}"
+          /usr/bin/time --version || true
+
+      - name: Install dependencies
+        run: CYPRESS_INSTALL_BINARY=0 PUPPETEER_SKIP_DOWNLOAD=true yarn install --immutable
+
+      - name: Build a11y-testing prerequisite for react-button
+        run: yarn nx run a11y-testing:build
+
+      - name: Verify jsdom resolution
+        run: node -e 'console.log("jsdom:", require.resolve("jsdom"))'
+
+      - name: Run Bun test pilot (--parallel --isolate=modules)
+        run: node scripts/fork-bench/run-bun-pilot.mjs
+
+  isconformant-batched-pilot:
+    if: ${{ github.repository_owner == 'robertpenner' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: 'yarn'
+
+      - name: Runner hardware & tool versions
+        run: |
+          echo "CPUs: $(nproc)"
+          free -h
+          node --version
+          yarn --version
+          /usr/bin/time --version || true
+
+      - name: Install dependencies
+        run: CYPRESS_INSTALL_BINARY=0 PUPPETEER_SKIP_DOWNLOAD=true yarn install --immutable
+
+      - name: Run paired react-table baseline vs batched static TS + disableTypeTests pilot
+        run: node scripts/fork-bench/run-isconformant-batched-pilot.mjs
+
+      - name: Verify working tree is clean after temporary patch
+        if: always()
+        run: |
+          git checkout -- packages/react-components/react-table/library/src/testing/isConformant.ts
+          git status --short packages/react-components/react-table/library/src/testing/isConformant.ts
