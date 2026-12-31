@@ -1,0 +1,220 @@
+name: Fork CI Bench - PR Topology
+
+on:
+  push:
+    branches:
+      - ci-exp/pr-rit-e2e-topology
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: 'read'
+
+jobs:
+  wc-e2e-shard-bench:
+    if: ${{ github.repository_owner == 'robertpenner' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [baseline-w2-serial, treatment-w4-parallel]
+    env:
+      CYPRESS_INSTALL_BINARY: '0'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          cache: 'yarn'
+          node-version: '22'
+
+      - name: Ensure GNU time is available
+        run: |
+          echo "CPUs: $(getconf _NPROCESSORS_ONLN)"
+          command -v /usr/bin/time >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq time)
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Install Playwright browsers
+        run: yarn playwright install --with-deps
+
+      - name: Pre-build web-components
+        run: yarn nx run web-components:build
+
+      - name: Run web-components E2E 1/16 shard (${{ matrix.mode }})
+        env:
+          BENCH_MODE: ${{ matrix.mode }}
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/pw-results.json
+        run: |
+          set +e
+          start_ns=$(date +%s%N)
+          if [ "$BENCH_MODE" = "baseline-w2-serial" ]; then
+            /usr/bin/time -v -o "$RUNNER_TEMP/time.txt" \
+              yarn nx run web-components:e2e -- --shard=1/16 --reporter=list,json \
+              > "$RUNNER_TEMP/output.log" 2>&1
+          else
+            /usr/bin/time -v -o "$RUNNER_TEMP/time.txt" \
+              yarn nx run web-components:e2e -- --shard=1/16 --workers=4 --fully-parallel --reporter=list,json \
+              > "$RUNNER_TEMP/output.log" 2>&1
+          fi
+          ec=$?
+          end_ns=$(date +%s%N)
+          tail -n 60 "$RUNNER_TEMP/output.log"
+          echo "--- /usr/bin/time -v ---"
+          cat "$RUNNER_TEMP/time.txt"
+
+          BENCH_EXIT="$ec" BENCH_START_NS="$start_ns" BENCH_END_NS="$end_ns" node <<'EOF'
+            const fs = require('fs');
+            const mode = process.env.BENCH_MODE;
+            const exitCode = Number(process.env.BENCH_EXIT);
+            const wallS = (Number(BigInt(process.env.BENCH_END_NS) - BigInt(process.env.BENCH_START_NS)) / 1e9).toFixed(2);
+            const timePath = `${process.env.RUNNER_TEMP}/time.txt`;
+            const outPath = `${process.env.RUNNER_TEMP}/output.log`;
+            const timeText = fs.existsSync(timePath) ? fs.readFileSync(timePath, 'utf8') : '';
+            const outText = fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : '';
+
+            const wallMatch = timeText.match(/Elapsed \(wall clock\) time.*?:\s*(.+)/);
+            const rssMatch = timeText.match(/Maximum resident set size \(kbytes\):\s*(\d+)/);
+            const cpuMatch = timeText.match(/Percent of CPU this job got:\s*(.+)/);
+
+            const wallFmt = wallMatch ? wallMatch[1].trim() : `${wallS}s`;
+            const rssMb = rssMatch ? (Number(rssMatch[1]) / 1024).toFixed(1) : 'N/A';
+            const cpuPct = cpuMatch ? cpuMatch[1].trim() : 'N/A';
+
+            let passed = 'N/A';
+            let skipped = 'N/A';
+            let failed = 'N/A';
+            let flaky = 'N/A';
+            const jsonPath = process.env.PLAYWRIGHT_JSON_OUTPUT_NAME;
+            if (jsonPath && fs.existsSync(jsonPath)) {
+              try {
+                const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+                if (data && data.stats) {
+                  passed = data.stats.expected ?? 0;
+                  skipped = data.stats.skipped ?? 0;
+                  failed = data.stats.unexpected ?? 0;
+                  flaky = data.stats.flaky ?? 0;
+                }
+              } catch (err) {
+                console.error('Failed to parse Playwright JSON report:', err.message);
+              }
+            }
+            if (passed === 'N/A') {
+              const p = outText.match(/(\d+)\s+passed/);
+              const s = outText.match(/(\d+)\s+skipped/);
+              const f = outText.match(/(\d+)\s+failed/);
+              const fl = outText.match(/(\d+)\s+flaky/);
+              if (p) passed = Number(p[1]);
+              if (s) skipped = Number(s[1]);
+              if (f) failed = Number(f[1]);
+              if (fl) flaky = Number(fl[1]);
+            }
+
+            const summary = [
+              `### web-components E2E Shard Benchmark (${mode})`,
+              '',
+              '| Mode | Shard | Wall Time | Wall (s) | Peak RSS (MB) | CPU | Passed | Skipped | Failed | Flaky | Exit |',
+              '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+              `| ${[mode, '1/16', wallFmt, wallS, rssMb, cpuPct, passed, skipped, failed, flaky, exitCode].join(' | ')} |`,
+              '',
+            ].join('\n');
+            console.log('\n' + summary);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
+            }
+          EOF
+          exit "$ec"
+
+  e2e-prereq-build-bench:
+    if: ${{ github.repository_owner == 'robertpenner' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        parallel: [1, 4]
+    env:
+      CYPRESS_INSTALL_BINARY: '0'
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          cache: 'yarn'
+          node-version: '22'
+
+      - name: Ensure GNU time is available
+        run: |
+          echo "CPUs: $(getconf _NPROCESSORS_ONLN)"
+          command -v /usr/bin/time >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq time)
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Benchmark react-storybook-addon-playground:build (--parallel=${{ matrix.parallel }})
+        env:
+          BENCH_PARALLEL: ${{ matrix.parallel }}
+        run: |
+          set +e
+          start_ns=$(date +%s%N)
+          /usr/bin/time -v -o "$RUNNER_TEMP/time.txt" \
+            yarn nx run react-storybook-addon-playground:build --skip-nx-cache --parallel="$BENCH_PARALLEL" \
+            > "$RUNNER_TEMP/output.log" 2>&1
+          ec=$?
+          end_ns=$(date +%s%N)
+          tail -n 60 "$RUNNER_TEMP/output.log"
+          echo "--- /usr/bin/time -v ---"
+          cat "$RUNNER_TEMP/time.txt"
+
+          BENCH_EXIT="$ec" BENCH_START_NS="$start_ns" BENCH_END_NS="$end_ns" node <<'EOF'
+            const fs = require('fs');
+            const parallel = process.env.BENCH_PARALLEL;
+            const exitCode = Number(process.env.BENCH_EXIT);
+            const wallS = (Number(BigInt(process.env.BENCH_END_NS) - BigInt(process.env.BENCH_START_NS)) / 1e9).toFixed(2);
+            const timePath = `${process.env.RUNNER_TEMP}/time.txt`;
+            const outPath = `${process.env.RUNNER_TEMP}/output.log`;
+            const timeText = fs.existsSync(timePath) ? fs.readFileSync(timePath, 'utf8') : '';
+            const outText = fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : '';
+
+            const wallMatch = timeText.match(/Elapsed \(wall clock\) time.*?:\s*(.+)/);
+            const rssMatch = timeText.match(/Maximum resident set size \(kbytes\):\s*(\d+)/);
+            const cpuMatch = timeText.match(/Percent of CPU this job got:\s*(.+)/);
+
+            const wallFmt = wallMatch ? wallMatch[1].trim() : `${wallS}s`;
+            const rssMb = rssMatch ? (Number(rssMatch[1]) / 1024).toFixed(1) : 'N/A';
+            const cpuPct = cpuMatch ? cpuMatch[1].trim() : 'N/A';
+
+            let taskCount = 'N/A';
+            const depMatch = outText.match(/and\s+(\d+)\s+tasks?\s+it\s+depends\s+on/i);
+            if (depMatch) {
+              taskCount = 1 + Number(depMatch[1]);
+            } else {
+              const ranMatches = outText.match(/nx run [^\s]+:[^\s]+/g);
+              if (ranMatches) {
+                taskCount = new Set(ranMatches).size;
+              }
+            }
+
+            const summary = [
+              `### E2E Prerequisite Build Benchmark (--parallel=${parallel})`,
+              '',
+              '| Target | Parallel | Wall Time | Wall (s) | Peak RSS (MB) | CPU | Tasks | Exit |',
+              '| --- | --- | --- | --- | --- | --- | --- | --- |',
+              `| ${['react-storybook-addon-playground:build', parallel, wallFmt, wallS, rssMb, cpuPct, taskCount, exitCode].join(' | ')} |`,
+              '',
+            ].join('\n');
+            console.log('\n' + summary);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
+            }
+          EOF
+          exit "$ec"
