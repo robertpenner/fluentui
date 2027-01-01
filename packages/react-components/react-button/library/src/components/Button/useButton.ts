@@ -16,6 +16,7 @@ export const useButton_unstable = (
   props: ButtonProps,
   ref: React.Ref<HTMLButtonElement | HTMLAnchorElement>,
 ): ButtonState => {
+  // Touch react-button implementation to trigger affected CI graph.
   const { size: contextSize } = useButtonContext();
   const { appearance = 'secondary', shape = 'rounded', size = contextSize ?? 'medium', ...buttonProps } = props;
   const state = useButtonBase_unstable(buttonProps, ref);
