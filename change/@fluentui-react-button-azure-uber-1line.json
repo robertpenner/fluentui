@@ -1,0 +1,7 @@
+{
+  "type": "patch",
+  "comment": "refactor(react-button): extract defaultSize local in useButton_unstable",
+  "packageName": "@fluentui/react-button",
+  "email": "robertpenner@microsoft.com",
+  "dependentChangeType": "patch"
+}
