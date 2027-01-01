@@ -18,7 +18,7 @@ env:
 
 jobs:
   check-tools:
-    if: ${{ github.repository_owner == 'microsoft' }}
+    if: ${{ github.repository_owner == 'microsoft' || github.repository_owner == 'robertpenner' }}
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]

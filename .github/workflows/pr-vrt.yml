@@ -4,6 +4,7 @@ on:
     branches:
       # Why only master - https://github.com/microsoft/fluentui/pull/34072#discussion_r2011220032
       - master
+      - ci/azure-uber-base
 
 concurrency:
   # see https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#example-only-cancel-in-progress-jobs-or-runs-for-the-current-workflow
@@ -11,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NX_PARALLEL: 5 # ubuntu-latest = 4-core CPU / 16 GB of RAM | macos-15-xlarge (arm) = 5-core CPU / 14 GB of RAM
+  NX_PARALLEL: 8
   NX_PREFER_TS_NODE: true
   NX_VERBOSE_LOGGING: true
   CYPRESS_INSTALL_BINARY: '0'
@@ -23,14 +24,14 @@ permissions:
 
 jobs:
   generate_vrt_screenshots:
-    if: ${{ github.repository_owner == 'microsoft' }}
-    runs-on: macos-15-xlarge
+    if: ${{ github.repository_owner == 'microsoft' || github.repository_owner == 'robertpenner' }}
+    runs-on: [self-hosted, azure-8]
     name: Generate screenshots (shard ${{ matrix.partition }})
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        partition: [0, 1, 2, 3, 4, 5]
+        partition: [0, 1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -38,15 +39,18 @@ jobs:
           fetch-tags: false
           filter: blob:none
 
+      - name: Reset local Nx cache and Blob sidecar stats
+        run: |
+          rm -rf "${NX_CACHE_DIRECTORY:-/mnt/nvme/nx-cache}" .nx/cache .nx/workspace-data
+          curl -fsS -X POST http://127.0.0.1:4242/reset-stats
+          echo ""
+
       - name: Derive appropriate SHAs for base and head for `nx affected` commands
         uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
         with:
           main-branch-name: 'master'
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          cache: 'yarn'
-          node-version: '22'
+      - run: echo "CPUs=$(getconf _NPROCESSORS_ONLN) Node=$(node -v) CacheServer=${NX_SELF_HOSTED_REMOTE_CACHE_SERVER:-unset}"
 
       - run: yarn install --immutable
         env:
@@ -77,30 +81,30 @@ jobs:
             HAS_WEB_COMPONENTS=true
           fi
 
-          # Distribute affected VRT projects across 6 balanced macOS shards:
-          # - Shard 0: vr-tests-react-components partition 1/4 + storybook-fonts
-          # - Shards 1..3: vr-tests-react-components partitions 2/4..4/4
-          # - Shard 4: vr-tests (v8)
-          # - Shard 5: vr-tests-web-components
-          EXPECTED_PROJECTS=""
+          # Distribute all 3 VRT apps across 2 8-core Azure v7 NVMe shards:
+          # - Shard 0: vr-tests-react-components partition 1/2 + storybook-fonts + vr-tests-web-components
+          # - Shard 1: vr-tests-react-components partition 2/2 + vr-tests (v8)
+          EXPECTED_LIST=()
           case "$PARTITION" in
-            0|1|2|3)
+            0)
               if [ "$HAS_REACT_COMPONENTS" = "true" ]; then
-                EXPECTED_PROJECTS="vr-tests-react-components"
+                EXPECTED_LIST+=("vr-tests-react-components")
               fi
-              ;;
-            4)
-              if [ "$HAS_VR_TESTS" = "true" ]; then
-                EXPECTED_PROJECTS="vr-tests"
-              fi
-              ;;
-            5)
               if [ "$HAS_WEB_COMPONENTS" = "true" ]; then
-                EXPECTED_PROJECTS="vr-tests-web-components"
+                EXPECTED_LIST+=("vr-tests-web-components")
+              fi
+              ;;
+            1)
+              if [ "$HAS_REACT_COMPONENTS" = "true" ]; then
+                EXPECTED_LIST+=("vr-tests-react-components")
+              fi
+              if [ "$HAS_VR_TESTS" = "true" ]; then
+                EXPECTED_LIST+=("vr-tests")
               fi
               ;;
           esac
 
+          EXPECTED_PROJECTS=$(IFS=','; echo "${EXPECTED_LIST[*]}")
           SHOULD_RUN=false
           if [ -n "$EXPECTED_PROJECTS" ]; then
             SHOULD_RUN=true
@@ -112,59 +116,51 @@ jobs:
           echo "expected_projects=$EXPECTED_PROJECTS" >> "$GITHUB_OUTPUT"
           echo "should_run=$SHOULD_RUN" >> "$GITHUB_OUTPUT"
 
-      - name: Get Playwright version
-        if: ${{ steps.affected.outputs.should_run == 'true' }}
-        id: playwright-version
-        run: echo "version=$(node -p \"require('./node_modules/playwright/package.json').version\")" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Playwright Chromium
-        if: ${{ steps.affected.outputs.should_run == 'true' }}
-        id: playwright-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/Library/Caches/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
-
-      - name: Install Playwright Chromium
-        if: ${{ steps.affected.outputs.should_run == 'true' && steps.playwright-cache.outputs.cache-hit != 'true' }}
-        run: yarn playwright install --with-deps chromium
-
       - name: Run VR tests (shard ${{ matrix.partition }})
         if: ${{ steps.affected.outputs.should_run == 'true' }}
         env:
           PARTITION: ${{ matrix.partition }}
+          HAS_REACT_COMPONENTS: ${{ steps.affected.outputs.has_react_components }}
+          HAS_VR_TESTS: ${{ steps.affected.outputs.has_vr_tests }}
+          HAS_WEB_COMPONENTS: ${{ steps.affected.outputs.has_web_components }}
         run: |
           set -euo pipefail
-          # Storywright's partitionArray is 1-indexed (startingIndex = (partitionIndex - 1) * partitionSize).
           case "$PARTITION" in
-            0|1|2|3)
-              STORYWRIGHT_PARTITION=$((PARTITION + 1))
-              if [ "$PARTITION" = "0" ]; then
+            0)
+              if [ "$HAS_REACT_COMPONENTS" = "true" ]; then
                 yarn nx run-many -t build-storybook build-storybook-fonts -p vr-tests-react-components --nxBail
-              else
-                yarn nx run vr-tests-react-components:build-storybook
-              fi
-              rm -rf apps/vr-tests-react-components/dist/screenshots
-              yarn workspace @fluentui/vr-tests-react-components test-vr:storybook --url dist/storybook --totalPartitions 4 --partitionIndex "$STORYWRIGHT_PARTITION"
-              MAIN_PNG_COUNT=$({ find apps/vr-tests-react-components/dist/screenshots -maxdepth 1 -name '*.png' 2>/dev/null || true; } | wc -l | tr -d ' ')
-              if [ "${MAIN_PNG_COUNT:-0}" -eq 0 ]; then
-                echo "::error::vr-tests-react-components dist/storybook partition ${STORYWRIGHT_PARTITION}/4 produced 0 screenshots."
-                exit 1
-              fi
-              if [ "$PARTITION" = "0" ]; then
-                yarn workspace @fluentui/vr-tests-react-components test-vr:storybook --url dist/storybook-fonts
+                rm -rf apps/vr-tests-react-components/dist/screenshots
+                yarn workspace @fluentui/vr-tests-react-components run -T storywright --browsers chromium --destpath dist/screenshots --waitTimeScreenshot 500 --concurrency 8 --headless true --bailOnStoriesError --stepsApi parameters --url dist/storybook --totalPartitions 2 --partitionIndex 1
+                MAIN_PNG_COUNT=$({ find apps/vr-tests-react-components/dist/screenshots -maxdepth 1 -name '*.png' 2>/dev/null || true; } | wc -l | tr -d ' ')
+                if [ "${MAIN_PNG_COUNT:-0}" -eq 0 ]; then
+                  echo "::error::vr-tests-react-components dist/storybook partition 1/2 produced 0 screenshots."
+                  exit 1
+                fi
+                yarn workspace @fluentui/vr-tests-react-components run -T storywright --browsers chromium --destpath dist/screenshots --waitTimeScreenshot 500 --concurrency 8 --headless true --bailOnStoriesError --stepsApi parameters --url dist/storybook-fonts
                 TOTAL_PNG_COUNT=$({ find apps/vr-tests-react-components/dist/screenshots -maxdepth 1 -name '*.png' 2>/dev/null || true; } | wc -l | tr -d ' ')
                 if [ "${TOTAL_PNG_COUNT:-0}" -le "$MAIN_PNG_COUNT" ]; then
                   echo "::error::vr-tests-react-components dist/storybook-fonts produced 0 new screenshots (main=${MAIN_PNG_COUNT}, total=${TOTAL_PNG_COUNT})."
                   exit 1
                 fi
               fi
+              if [ "$HAS_WEB_COMPONENTS" = "true" ]; then
+                yarn nx run-many -t test-vr -p vr-tests-web-components --nxBail
+              fi
               ;;
-            4)
-              yarn nx run-many -t test-vr -p vr-tests --nxBail
-              ;;
-            5)
-              yarn nx run-many -t test-vr -p vr-tests-web-components --nxBail
+            1)
+              if [ "$HAS_REACT_COMPONENTS" = "true" ]; then
+                yarn nx run vr-tests-react-components:build-storybook
+                rm -rf apps/vr-tests-react-components/dist/screenshots
+                yarn workspace @fluentui/vr-tests-react-components run -T storywright --browsers chromium --destpath dist/screenshots --waitTimeScreenshot 500 --concurrency 8 --headless true --bailOnStoriesError --stepsApi parameters --url dist/storybook --totalPartitions 2 --partitionIndex 2
+                MAIN_PNG_COUNT=$({ find apps/vr-tests-react-components/dist/screenshots -maxdepth 1 -name '*.png' 2>/dev/null || true; } | wc -l | tr -d ' ')
+                if [ "${MAIN_PNG_COUNT:-0}" -eq 0 ]; then
+                  echo "::error::vr-tests-react-components dist/storybook partition 2/2 produced 0 screenshots."
+                  exit 1
+                fi
+              fi
+              if [ "$HAS_VR_TESTS" = "true" ]; then
+                yarn nx run-many -t test-vr -p vr-tests --nxBail
+              fi
               ;;
           esac
 
@@ -173,7 +169,7 @@ jobs:
         id: screenshots_root
         env:
           PARTITION_INDEX: ${{ matrix.partition }}
-          TOTAL_PARTITIONS: '6'
+          TOTAL_PARTITIONS: '2'
           EXPECTED_PROJECTS: ${{ steps.affected.outputs.expected_projects }}
         with:
           script: |
@@ -199,8 +195,14 @@ jobs:
           retention-days: 1
           path: ${{steps.screenshots_root.outputs.result}}
 
+      - name: Print Azure Blob Nx cache stats
+        if: always()
+        run: |
+          curl -fsS http://127.0.0.1:4242/healthz || true
+          echo ""
+
   merge_vrt_screenshots:
-    if: ${{ always() && github.repository_owner == 'microsoft' }}
+    if: ${{ always() && (github.repository_owner == 'microsoft' || github.repository_owner == 'robertpenner') }}
     needs: [generate_vrt_screenshots]
     runs-on: ubuntu-latest
     name: Generate screenshots
@@ -232,7 +234,7 @@ jobs:
           path: ./shards
 
       - name: Merge VR screenshots and check for filename collisions
-        run: node .github/scripts/merge-vr-screenshots.js --shards-dir ./shards --output-dir ./screenshots --expected-shards 6 --require-manifest
+        run: node .github/scripts/merge-vr-screenshots.js --shards-dir ./shards --output-dir ./screenshots --expected-shards 2 --require-manifest
 
       - name: Upload VR screenshots
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

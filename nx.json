@@ -90,6 +90,7 @@
     },
     "test-vr": {
       "dependsOn": ["build-storybook"],
+      "outputs": ["{projectRoot}/dist/screenshots"],
       "cache": true
     },
     "test-perf": {
