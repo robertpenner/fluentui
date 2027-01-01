@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NX_PARALLEL: 12
+  NX_PARALLEL: 8
   NX_PREFER_TS_NODE: true
   NX_VERBOSE_LOGGING: true
 
@@ -19,7 +19,7 @@ env:
 jobs:
   bundle:
     if: ${{ github.repository_owner == 'microsoft' || github.repository_owner == 'robertpenner' }}
-    runs-on: [self-hosted, azure-16]
+    runs-on: [self-hosted, azure-8]
     permissions:
       contents: 'read'
       actions: 'read'

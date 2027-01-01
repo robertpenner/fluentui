@@ -637,7 +637,37 @@ jobs:
         if: steps.affected.outputs.has_affected == 'true'
         env:
           SHARD_PROJECTS: ${{ steps.affected.outputs.projects }}
-        run: xvfb-run -a --server-args="-screen 0 1280x1024x24" yarn nx run-many -t e2e --projects="$SHARD_PROJECTS" --nxBail --parallel 2
+        run: |
+          set -euo pipefail
+          # Separate packages that share a Cypress webpack-dev-server port when run
+          # concurrently (`react:e2e` delegates to `react-examples:e2e` on port 26535;
+          # `react-portal-compat` and `react-infolabel` hash to port 26285).
+          IFS=',' read -ra all_projects <<< "$SHARD_PROJECTS"
+          parallel_projects=()
+          deferred_projects=()
+          has_react_examples=false
+          has_react_infolabel=false
+          for p in "${all_projects[@]}"; do
+            [ "$p" = "react-examples" ] && has_react_examples=true
+            [ "$p" = "react-infolabel" ] && has_react_infolabel=true
+          done
+          for p in "${all_projects[@]}"; do
+            if [ "$p" = "react" ] && [ "$has_react_examples" = true ]; then
+              deferred_projects+=("$p")
+            elif [ "$p" = "react-portal-compat" ] && [ "$has_react_infolabel" = true ]; then
+              deferred_projects+=("$p")
+            else
+              parallel_projects+=("$p")
+            fi
+          done
+          if [ ${#parallel_projects[@]} -gt 0 ]; then
+            parallel_csv=$(IFS=','; echo "${parallel_projects[*]}")
+            xvfb-run -a --server-args="-screen 0 1280x1024x24" yarn nx run-many -t e2e --projects="$parallel_csv" --nxBail --parallel 3
+          fi
+          if [ ${#deferred_projects[@]} -gt 0 ]; then
+            deferred_csv=$(IFS=','; echo "${deferred_projects[*]}")
+            xvfb-run -a --server-args="-screen 0 1280x1024x24" yarn nx run-many -t e2e --projects="$deferred_csv" --nxBail --parallel 1
+          fi
 
       - name: Upload Cypress screenshots if exist
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -658,7 +688,7 @@ jobs:
   e2e-web-components:
     name: e2e-web-components
     if: ${{ github.repository_owner == 'microsoft' || github.repository_owner == 'robertpenner' }}
-    runs-on: [self-hosted, azure-8]
+    runs-on: [self-hosted, azure-16]
     permissions:
       contents: 'read'
       actions: 'read'
@@ -704,7 +734,7 @@ jobs:
 
       - name: Web Components E2E tests (all 6 browser/mode projects)
         if: steps.affected.outputs.run == 'true'
-        run: yarn nx run web-components:e2e -- --workers=8
+        run: yarn nx run web-components:e2e -- --workers=16
 
       - name: Print Azure Blob Nx cache stats
         if: always()

@@ -99,4 +99,10 @@ jobs:
             core.exportVariable('BEACHBALL_VERSION', beachballVersion);
 
       - run: |
-          npx beachball@$BEACHBALL_VERSION check
+          if [ "${{ github.repository_owner }}" != "microsoft" ]; then
+            git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/microsoft/fluentui.git
+            git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.ref }}"
+            npx beachball@$BEACHBALL_VERSION check --branch "origin/${{ github.event.pull_request.base.ref }}"
+          else
+            npx beachball@$BEACHBALL_VERSION check
+          fi
