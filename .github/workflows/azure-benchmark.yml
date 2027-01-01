@@ -1,0 +1,243 @@
+name: Azure 64-vCPU CI Benchmark
+on:
+  push:
+    branches:
+      - 'bench/**'
+
+env:
+  NX_PREFER_TS_NODE: true
+  NX_VERBOSE_LOGGING: false
+  BROWSERSLIST_IGNORE_OLD_DATA: true
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+jobs:
+  plan:
+    runs-on: [self-hosted, azure-fast]
+    outputs:
+      mode: ${{ steps.read.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+      - id: read
+        run: |
+          mode=$(node -p "require('./.github/azure-bench-mode.json').mode")
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Benchmark mode: $mode"
+
+  silicon-showdown:
+    needs: plan
+    if: needs.plan.outputs.mode == 'silicon-showdown'
+    name: Silicon Showdown (${{ matrix.label }})
+    runs-on: [self-hosted, '${{ matrix.runner_label }}']
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: 'F16ads_v7 (AMD Zen 5 + 1.7TB NVMe)'
+            runner_label: azure-f16ads-v7
+          - label: 'D16ads_v7 (AMD Zen 5 + 866GB NVMe)'
+            runner_label: azure-d16ads-v7
+          - label: 'D16ds_v7 (Intel Xeon 6 + 866GB NVMe)'
+            runner_label: azure-d16ds-v7
+          - label: 'F16as_v6 (AMD Zen 4 + Premium SSD)'
+            runner_label: azure-f16as-v6
+    env:
+      CYPRESS_INSTALL_BINARY: '0'
+    steps:
+      - name: Host hardware info
+        run: |
+          lscpu | grep -E "^(Model name|CPU\(s\)|BogoMIPS):"
+          df -h /mnt/nvme | tail -1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          fetch-tags: false
+          filter: blob:none
+
+      - name: Install dependencies (yarn install --immutable)
+        run: |
+          t0=$(date +%s)
+          YARN_ENABLE_SCRIPTS=0 yarn install --immutable
+          t1=$(date +%s)
+          echo "TIMING yarn_install=$((t1 - t0))s"
+
+      - name: Cold Nx build + type-check + test + lint (core v9 UI slice, --skip-nx-cache)
+        run: |
+          rm -rf /mnt/nvme/nx-cache
+          t0=$(date +%s)
+          FLUENT_JEST_WORKER=4 yarn nx run-many \
+            -t build,test,lint,type-check \
+            --projects=react-button,react-menu,react-table,react-combobox,react-input,react-dialog,react-popover,react-tabster,react-components \
+            --parallel=12 \
+            --skip-nx-cache \
+            --nxBail
+          t1=$(date +%s)
+          echo "TIMING silicon_showdown_cold=$((t1 - t0))s"
+
+  main-cold:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full-pr-cold' || needs.plan.outputs.mode == 'full-pr-warm-remote' || needs.plan.outputs.mode == 'full-pr-replay-remote'
+    name: main-${{ needs.plan.outputs.mode }} (shard ${{ matrix.shard }}/4)
+    runs-on: [self-hosted, '${{ matrix.runner_label }}']
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 0
+            runner_label: azure-f16ads-v7
+          - shard: 1
+            runner_label: azure-d16ads-v7
+          - shard: 2
+            runner_label: azure-d16ds-v7
+          - shard: 3
+            runner_label: azure-f16as-v6
+    env:
+      CYPRESS_INSTALL_BINARY: '0'
+      NX_PARALLEL: 12
+    steps:
+      - name: Reset local Nx cache & sidecar counters
+        run: |
+          rm -rf /mnt/nvme/nx-cache
+          curl -s -X POST http://127.0.0.1:4242/reset-stats; echo
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          fetch-tags: false
+          filter: blob:none
+
+      - name: Install dependencies
+        run: |
+          t0=$(date +%s)
+          YARN_ENABLE_SCRIPTS=0 yarn install --immutable
+          t1=$(date +%s)
+          echo "TIMING yarn_install=$((t1 - t0))s"
+
+      - name: Determine full monorepo main projects (shard ${{ matrix.shard }}/4)
+        id: affected
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          raw_all=$(NX_VERBOSE_LOGGING=false yarn nx show projects \
+            -t build test lint type-check test-ssr verify-packaging verify-bundle-isolation attw \
+            --verbose false)
+          shard_csv=$(printf '%s\n' "$raw_all" | node .github/scripts/shard-affected-projects.js \
+            --shard "$SHARD" \
+            --total 4 \
+            --heavy react-components,react-icons,react-table,react-combobox,react-menu,react-charts,react-charting,react,react-examples,web-components)
+          echo "projects=$shard_csv" >> "$GITHUB_OUTPUT"
+          count=$(printf '%s' "$shard_csv" | tr ',' '\n' | grep -c . || true)
+          echo "Shard ${SHARD}/4 projects ($count): $shard_csv"
+
+      - name: Run main targets (shard ${{ matrix.shard }}/4)
+        env:
+          SHARD_PROJECTS: ${{ steps.affected.outputs.projects }}
+        run: |
+          set -euo pipefail
+          t0=$(date +%s)
+          FLUENT_JEST_WORKER=4 yarn nx run-many \
+            -t build test lint type-check test-ssr verify-packaging verify-bundle-isolation attw \
+            --projects="$SHARD_PROJECTS" \
+            --parallel=12 \
+            --nxBail
+          t1=$(date +%s)
+          echo "TIMING main_shard_${{ matrix.shard }}=$((t1 - t0))s"
+
+      - name: Azure Blob Nx Remote Cache stats
+        if: always()
+        run: |
+          echo -n "BLOB_CACHE_STATS: "
+          curl -s http://127.0.0.1:4242/healthz; echo
+
+  downstream-jobs:
+    needs: [plan, main-cold]
+    if: always() && (needs.plan.outputs.mode == 'full-pr-cold' || needs.plan.outputs.mode == 'full-pr-warm-remote' || needs.plan.outputs.mode == 'full-pr-replay-remote')
+    name: ${{ matrix.job_name }} (${{ needs.plan.outputs.mode }})
+    runs-on: [self-hosted, '${{ matrix.runner_label }}']
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job_name: bundle-all-docsites
+            runner_label: azure-f16ads-v7
+          - job_name: bundle-size-all
+            runner_label: azure-d16ads-v7
+          - job_name: e2e-react-shard-0-of-2
+            runner_label: azure-d16ds-v7
+          - job_name: e2e-react-shard-1-of-2
+            runner_label: azure-f16as-v6
+    env:
+      NX_PARALLEL: 12
+    steps:
+      - name: Wipe local Nx cache & reset sidecar stats (prove 100% remote Azure Blob hits)
+        run: |
+          rm -rf /mnt/nvme/nx-cache
+          curl -s -X POST http://127.0.0.1:4242/reset-stats; echo
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          fetch-tags: false
+          filter: blob:none
+
+      - name: Install dependencies
+        run: |
+          t0=$(date +%s)
+          YARN_ENABLE_SCRIPTS=0 yarn install --immutable
+          t1=$(date +%s)
+          echo "TIMING yarn_install=$((t1 - t0))s"
+
+      - name: Run bundle (all docsites)
+        if: matrix.job_name == 'bundle-all-docsites'
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+        run: |
+          set -euo pipefail
+          yarn playwright install chromium
+          t0=$(date +%s)
+          yarn nx run-many -t bundle build-storybook --all --parallel=12 --nxBail
+          t1=$(date +%s)
+          echo "TIMING bundle_all=$((t1 - t0))s"
+
+      - name: Run bundle-size (all v9 fixtures)
+        if: matrix.job_name == 'bundle-size-all'
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+        run: |
+          set -euo pipefail
+          t0=$(date +%s)
+          yarn nx run-many -t bundle-size --all --parallel=12 --nxBail
+          t1=$(date +%s)
+          echo "TIMING bundle_size_all=$((t1 - t0))s"
+
+      - name: Run e2e-react Cypress (2-way sharded across 2x16 vCPU)
+        if: startsWith(matrix.job_name, 'e2e-react-shard-')
+        run: |
+          set -euo pipefail
+          shard=0
+          if [ "${{ matrix.job_name }}" = "e2e-react-shard-1-of-2" ]; then shard=1; fi
+          if ! yarn cypress verify >/dev/null 2>&1; then
+            yarn run -T cypress install
+          fi
+          raw_all=$(NX_VERBOSE_LOGGING=false yarn nx show projects -t e2e --verbose false)
+          shard_csv=$(printf '%s\n' "$raw_all" | node .github/scripts/shard-affected-projects.js \
+            --shard "$shard" \
+            --total 2 \
+            --exclude web-components,public-docsite,vr-tests-react-components,chart-web-components,tokens,react-storybook-addon-playground \
+            --heavy react-headless-components-preview,react-menu,react-table,react-combobox,react-examples \
+            --co-locate react:react-examples)
+          echo "e2e-react shard $shard/2: $shard_csv"
+          t0=$(date +%s)
+          yarn nx run scripts-cypress:build --parallel=12
+          yarn nx run-many -t e2e --projects="$shard_csv" --nxBail --parallel=3
+          t1=$(date +%s)
+          echo "TIMING e2e_react_shard_${shard}=$((t1 - t0))s"
+
+      - name: Azure Blob Nx Remote Cache stats
+        if: always()
+        run: |
+          echo -n "BLOB_CACHE_STATS: "
+          curl -s http://127.0.0.1:4242/healthz; echo
