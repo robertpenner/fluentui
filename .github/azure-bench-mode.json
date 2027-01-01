@@ -1,4 +1,4 @@
 {
-  "mode": "full-pr-replay-remote",
-  "note": "Run 3A: Full-monorepo warm Azure Blob remote cache replay (ZERO local cache on any VM)"
+  "mode": "realistic-pr-warm",
+  "note": "Run 3B: Realistic 1-line react-button PR (nx affected HEAD~1..HEAD, ZERO local cache, warm Azure Blob remote cache)"
 }
