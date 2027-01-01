@@ -7,15 +7,25 @@
   "targetDefaults": {
     "bundle-size": {
       "dependsOn": ["build-js"],
+      "outputs": ["{projectRoot}/dist/bundle-size"],
       "cache": true
     },
     "bundle": {
       "cache": true,
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "outputs": ["{projectRoot}/dist", "{projectRoot}/lib", "{projectRoot}/lib-commonjs"]
     },
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["production", "^production", "{workspaceRoot}/scripts/api-extractor/api-extractor.*.json"],
+      "outputs": [
+        "{projectRoot}/dist",
+        "{projectRoot}/lib",
+        "{projectRoot}/lib-commonjs",
+        "{projectRoot}/lib-amd",
+        "{projectRoot}/esm",
+        "{projectRoot}/etc"
+      ],
       "cache": true,
       "syncGenerators": [
         "@fluentui/workspace-plugin:export-maps-sync",

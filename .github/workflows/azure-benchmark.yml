@@ -247,6 +247,12 @@ jobs:
             --heavy react-headless-components-preview,react-menu,react-table,react-combobox,react-examples \
             --co-locate react:react-examples)
           echo "e2e-react shard $shard/2: $shard_csv"
+          rm -f /tmp/.X99-lock
+          Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+          XVFB_PID=$!
+          trap "kill $XVFB_PID 2>/dev/null || true" EXIT
+          export DISPLAY=:99
+          sleep 1
           t0=$(date +%s)
           yarn nx run scripts-cypress:build --parallel=12
           yarn nx run-many -t e2e --projects="$shard_csv" --nxBail --parallel=3
