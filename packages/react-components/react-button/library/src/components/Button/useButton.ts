@@ -17,7 +17,8 @@ export const useButton_unstable = (
   ref: React.Ref<HTMLButtonElement | HTMLAnchorElement>,
 ): ButtonState => {
   const { size: contextSize } = useButtonContext();
-  const { appearance = 'secondary', shape = 'rounded', size = contextSize ?? 'medium', ...buttonProps } = props;
+  const defaultSize = contextSize ?? 'medium';
+  const { appearance = 'secondary', shape = 'rounded', size = defaultSize, ...buttonProps } = props;
   const state = useButtonBase_unstable(buttonProps, ref);
 
   return {
