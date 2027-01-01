@@ -1,0 +1,415 @@
+name: Azure 64-vCPU Clean-Shard CI Benchmark
+on:
+  push:
+    branches:
+      - 'bench/**'
+
+env:
+  NX_PREFER_TS_NODE: true
+  NX_VERBOSE_LOGGING: false
+  BROWSERSLIST_IGNORE_OLD_DATA: true
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+jobs:
+  plan:
+    runs-on: [self-hosted, azure-fast]
+    outputs:
+      mode: ${{ steps.read.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+      - id: read
+        run: |
+          mode=$(node -p "require('./.github/azure-bench-mode.json').mode")
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Benchmark mode: $mode"
+
+  main-workload:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full-pr-cold' || needs.plan.outputs.mode == 'full-pr-replay-remote'
+    name: main-${{ needs.plan.outputs.mode }} (shard ${{ matrix.shard }}/4)
+    runs-on: [self-hosted, '${{ matrix.runner_label }}']
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 0
+            runner_label: azure-f16ads-v7
+          - shard: 1
+            runner_label: azure-d16ads-v7
+          - shard: 2
+            runner_label: azure-d16ds-v7-a
+          - shard: 3
+            runner_label: azure-d16ds-v7-b
+    env:
+      CYPRESS_INSTALL_BINARY: '0'
+      NX_PARALLEL: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          fetch-tags: false
+          filter: blob:none
+
+      - name: Wipe local Nx cache & reset Blob sidecar stats
+        run: |
+          rm -rf /mnt/nvme/nx-cache .nx
+          curl -s -X POST http://127.0.0.1:4242/reset-stats; echo
+
+      - name: Install dependencies
+        run: |
+          t0=$(date +%s)
+          YARN_ENABLE_SCRIPTS=0 yarn install --immutable
+          t1=$(date +%s)
+          echo "TIMING yarn_install=$((t1 - t0))s"
+
+      - name: Ensure Puppeteer Chrome for test-ssr
+        run: |
+          if [ ! -d /mnt/nvme/puppeteer-cache/chrome ]; then
+            yarn run -T puppeteer browsers install chrome
+          fi
+
+      - name: Determine full monorepo main projects (shard ${{ matrix.shard }}/4)
+        id: affected
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          raw_all=$(NX_VERBOSE_LOGGING=false yarn nx show projects \
+            -t build test lint type-check test-ssr verify-packaging verify-bundle-isolation attw \
+            --verbose false)
+          shard_csv=$(printf '%s\n' "$raw_all" | node .github/scripts/shard-affected-projects.js \
+            --shard "$SHARD" \
+            --total 4 \
+            --heavy react-components,react-icons,react-table,react-combobox,react-menu,react-charts,react-charting,react,react-examples,web-components)
+          echo "projects=$shard_csv" >> "$GITHUB_OUTPUT"
+          count=$(printf '%s' "$shard_csv" | tr ',' '\n' | grep -c . || true)
+          echo "Shard ${SHARD}/4 projects ($count): $shard_csv"
+
+      - name: Run main targets strictly (--nxBail, shard ${{ matrix.shard }}/4)
+        env:
+          SHARD_PROJECTS: ${{ steps.affected.outputs.projects }}
+        run: |
+          set -euo pipefail
+          t0=$(date +%s)
+          FLUENT_JEST_WORKER=4 yarn nx run-many \
+            -t build test lint type-check test-ssr verify-packaging verify-bundle-isolation attw \
+            --projects="$SHARD_PROJECTS" \
+            --parallel=12 \
+            --nxBail
+          t1=$(date +%s)
+          echo "TIMING main_shard_${{ matrix.shard }}=$((t1 - t0))s"
+
+      - name: Azure Blob Nx Remote Cache stats
+        if: always()
+        run: |
+          echo -n "BLOB_CACHE_STATS: "
+          curl -s http://127.0.0.1:4242/healthz; echo
+
+  downstream-jobs:
+    needs: [plan, main-workload]
+    if: always() && (needs.plan.outputs.mode == 'full-pr-cold' || needs.plan.outputs.mode == 'full-pr-replay-remote')
+    name: ${{ matrix.job_name }} (${{ needs.plan.outputs.mode }})
+    runs-on: [self-hosted, '${{ matrix.runner_label }}']
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job_name: bundle-all-docsites
+            runner_label: azure-f16ads-v7
+          - job_name: bundle-size-and-vrt
+            runner_label: azure-d16ads-v7
+          - job_name: e2e-react-shard-0-of-2
+            runner_label: azure-d16ds-v7-a
+          - job_name: e2e-react-shard-1-of-2
+            runner_label: azure-d16ds-v7-b
+    env:
+      NX_PARALLEL: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          fetch-tags: false
+          filter: blob:none
+
+      - name: Wipe local Nx cache & reset Blob sidecar stats (prove 100% remote Azure Blob hits)
+        run: |
+          rm -rf /mnt/nvme/nx-cache .nx
+          curl -s -X POST http://127.0.0.1:4242/reset-stats; echo
+
+      - name: Install dependencies
+        run: |
+          t0=$(date +%s)
+          YARN_ENABLE_SCRIPTS=0 yarn install --immutable
+          t1=$(date +%s)
+          echo "TIMING yarn_install=$((t1 - t0))s"
+
+      - name: Run bundle (all docsites)
+        if: matrix.job_name == 'bundle-all-docsites'
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+        run: |
+          set -euo pipefail
+          yarn playwright install chromium
+          t0=$(date +%s)
+          yarn nx run-many -t bundle build-storybook --all --parallel=12 --nxBail
+          t1=$(date +%s)
+          echo "TIMING bundle_all=$((t1 - t0))s"
+
+      - name: Run bundle-size (all v9 fixtures) + VRT screenshot partition 1/4
+        if: matrix.job_name == 'bundle-size-and-vrt'
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+        run: |
+          set -euo pipefail
+          t0=$(date +%s)
+          yarn nx run-many -t bundle-size --all --parallel=12 --nxBail
+          t1=$(date +%s)
+          echo "TIMING bundle_size_all=$((t1 - t0))s"
+
+          yarn playwright install chromium
+          t2=$(date +%s)
+          yarn nx run-many -t build-storybook build-storybook-fonts -p vr-tests-react-components --parallel=12 --nxBail
+          t3=$(date +%s)
+          echo "TIMING vrt_storybook_build=$((t3 - t2))s"
+
+          rm -rf apps/vr-tests-react-components/dist/screenshots
+          t4=$(date +%s)
+          yarn workspace @fluentui/vr-tests-react-components test-vr:storybook --url dist/storybook --totalPartitions 4 --partitionIndex 1
+          t5=$(date +%s)
+          pngs=$(find apps/vr-tests-react-components/dist/screenshots -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')
+          echo "TIMING vrt_screenshots_1of4=$((t5 - t4))s pngs=$pngs"
+
+      - name: Run e2e-react Cypress (2-way sharded across 2x16 vCPU)
+        if: startsWith(matrix.job_name, 'e2e-react-shard-')
+        run: |
+          set -euo pipefail
+          shard=0
+          if [ "${{ matrix.job_name }}" = "e2e-react-shard-1-of-2" ]; then shard=1; fi
+          if ! yarn cypress verify >/dev/null 2>&1; then
+            yarn run -T cypress install
+          fi
+          raw_all=$(NX_VERBOSE_LOGGING=false yarn nx show projects -t e2e --verbose false)
+          shard_csv=$(printf '%s\n' "$raw_all" | node .github/scripts/shard-affected-projects.js \
+            --shard "$shard" \
+            --total 2 \
+            --exclude web-components,public-docsite,vr-tests-react-components,chart-web-components,tokens,react-storybook-addon-playground \
+            --heavy react-headless-components-preview,react-menu,react-table,react-combobox,react-examples \
+            --co-locate react:react-examples)
+          echo "e2e-react shard $shard/2: $shard_csv"
+          rm -f /tmp/.X99-lock
+          Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+          XVFB_PID=$!
+          trap "kill $XVFB_PID 2>/dev/null || true" EXIT
+          export DISPLAY=:99
+          sleep 1
+          t0=$(date +%s)
+          yarn nx run-many -t e2e --projects="$shard_csv" --nxBail --parallel=3
+          t1=$(date +%s)
+          echo "TIMING e2e_react_shard_${shard}=$((t1 - t0))s"
+
+      - name: Azure Blob Nx Remote Cache stats
+        if: always()
+        run: |
+          echo -n "BLOB_CACHE_STATS: "
+          curl -s http://127.0.0.1:4242/healthz; echo
+
+  realistic-pr-main:
+    needs: plan
+    if: needs.plan.outputs.mode == 'realistic-pr-warm'
+    name: realistic-pr-main (shard ${{ matrix.shard }}/4)
+    runs-on: [self-hosted, '${{ matrix.runner_label }}']
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 0
+            runner_label: azure-f16ads-v7
+          - shard: 1
+            runner_label: azure-d16ads-v7
+          - shard: 2
+            runner_label: azure-d16ds-v7-a
+          - shard: 3
+            runner_label: azure-d16ds-v7-b
+    env:
+      CYPRESS_INSTALL_BINARY: '0'
+      NX_PARALLEL: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          fetch-tags: false
+          filter: blob:none
+
+      - name: Wipe local Nx cache & reset Blob sidecar stats
+        run: |
+          rm -rf /mnt/nvme/nx-cache .nx
+          curl -s -X POST http://127.0.0.1:4242/reset-stats; echo
+
+      - name: Install dependencies
+        run: |
+          t0=$(date +%s)
+          YARN_ENABLE_SCRIPTS=0 yarn install --immutable
+          t1=$(date +%s)
+          echo "TIMING yarn_install=$((t1 - t0))s"
+
+      - name: Ensure Puppeteer Chrome for test-ssr
+        run: |
+          if [ ! -d /mnt/nvme/puppeteer-cache/chrome ]; then
+            yarn run -T puppeteer browsers install chrome
+          fi
+
+      - name: Determine affected projects for HEAD~1..HEAD (shard ${{ matrix.shard }}/4)
+        id: affected
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          echo "Changed files (HEAD~1..HEAD):"
+          git diff --name-only HEAD~1 HEAD
+          raw_all=$(NX_VERBOSE_LOGGING=false yarn nx show projects --affected --base=HEAD~1 --head=HEAD \
+            -t build test lint type-check test-ssr verify-packaging verify-bundle-isolation attw \
+            --verbose false)
+          total_affected=$(printf '%s\n' "$raw_all" | grep -c . || true)
+          shard_csv=$(printf '%s\n' "$raw_all" | node .github/scripts/shard-affected-projects.js \
+            --shard "$SHARD" \
+            --total 4 \
+            --heavy react-components,react-button,react-table,react-combobox,react-menu,react-dialog,react-drawer,react-carousel,react-teaching-popover)
+          echo "projects=$shard_csv" >> "$GITHUB_OUTPUT"
+          count=$(printf '%s' "$shard_csv" | tr ',' '\n' | grep -c . || true)
+          echo "Total affected=$total_affected | Shard ${SHARD}/4 projects ($count): $shard_csv"
+
+      - name: Run affected main targets strictly (--nxBail, shard ${{ matrix.shard }}/4)
+        if: steps.affected.outputs.projects != ''
+        env:
+          SHARD_PROJECTS: ${{ steps.affected.outputs.projects }}
+        run: |
+          set -euo pipefail
+          t0=$(date +%s)
+          FLUENT_JEST_WORKER=4 yarn nx run-many \
+            -t build test lint type-check test-ssr verify-packaging verify-bundle-isolation attw \
+            --projects="$SHARD_PROJECTS" \
+            --parallel=12 \
+            --nxBail
+          t1=$(date +%s)
+          echo "TIMING realistic_pr_main_shard_${{ matrix.shard }}=$((t1 - t0))s"
+
+      - name: Azure Blob Nx Remote Cache stats
+        if: always()
+        run: |
+          echo -n "BLOB_CACHE_STATS: "
+          curl -s http://127.0.0.1:4242/healthz; echo
+
+  realistic-pr-downstream:
+    needs: [plan, realistic-pr-main]
+    if: always() && needs.plan.outputs.mode == 'realistic-pr-warm'
+    name: realistic-pr-${{ matrix.job_name }}
+    runs-on: [self-hosted, '${{ matrix.runner_label }}']
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job_name: bundle-affected
+            runner_label: azure-f16ads-v7
+          - job_name: vrt-affected
+            runner_label: azure-d16ads-v7
+          - job_name: e2e-react-affected
+            runner_label: azure-d16ds-v7-a
+          - job_name: bundle-size-affected
+            runner_label: azure-d16ds-v7-b
+    env:
+      NX_PARALLEL: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          fetch-tags: false
+          filter: blob:none
+
+      - name: Wipe local Nx cache & reset Blob sidecar stats
+        run: |
+          rm -rf /mnt/nvme/nx-cache .nx
+          curl -s -X POST http://127.0.0.1:4242/reset-stats; echo
+
+      - name: Install dependencies
+        run: |
+          t0=$(date +%s)
+          YARN_ENABLE_SCRIPTS=0 yarn install --immutable
+          t1=$(date +%s)
+          echo "TIMING yarn_install=$((t1 - t0))s"
+
+      - name: Run affected bundle + build-storybook
+        if: matrix.job_name == 'bundle-affected'
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+        run: |
+          set -euo pipefail
+          yarn playwright install chromium
+          t0=$(date +%s)
+          yarn nx affected -t bundle build-storybook --base=HEAD~1 --head=HEAD --parallel=12 --nxBail
+          t1=$(date +%s)
+          echo "TIMING realistic_pr_bundle=$((t1 - t0))s"
+
+      - name: Run affected bundle-size
+        if: matrix.job_name == 'bundle-size-affected'
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+        run: |
+          set -euo pipefail
+          t0=$(date +%s)
+          yarn nx affected -t bundle-size --base=HEAD~1 --head=HEAD --parallel=12 --nxBail
+          t1=$(date +%s)
+          echo "TIMING realistic_pr_bundle_size=$((t1 - t0))s"
+
+      - name: Run affected VRT (Storybook build + screenshot partition 1/4)
+        if: matrix.job_name == 'vrt-affected'
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+        run: |
+          set -euo pipefail
+          yarn playwright install chromium
+          t0=$(date +%s)
+          yarn nx run-many -t build-storybook build-storybook-fonts -p vr-tests-react-components --parallel=12 --nxBail
+          t1=$(date +%s)
+          echo "TIMING realistic_pr_vrt_build=$((t1 - t0))s"
+
+          rm -rf apps/vr-tests-react-components/dist/screenshots
+          t2=$(date +%s)
+          yarn workspace @fluentui/vr-tests-react-components test-vr:storybook --url dist/storybook --totalPartitions 4 --partitionIndex 1
+          t3=$(date +%s)
+          pngs=$(find apps/vr-tests-react-components/dist/screenshots -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')
+          echo "TIMING realistic_pr_vrt_screenshots_1of4=$((t3 - t2))s pngs=$pngs"
+
+      - name: Run affected e2e-react Cypress
+        if: matrix.job_name == 'e2e-react-affected'
+        run: |
+          set -euo pipefail
+          if ! yarn cypress verify >/dev/null 2>&1; then
+            yarn run -T cypress install
+          fi
+          raw_all=$(NX_VERBOSE_LOGGING=false yarn nx show projects --affected --base=HEAD~1 --head=HEAD -t e2e --verbose false)
+          projects=$(printf '%s\n' "$raw_all" | node .github/scripts/shard-affected-projects.js \
+            --shard 0 \
+            --total 1 \
+            --exclude web-components,public-docsite,vr-tests-react-components,chart-web-components,tokens,react-storybook-addon-playground)
+          count=$(printf '%s' "$projects" | tr ',' '\n' | grep -c . || true)
+          echo "Affected e2e-react projects ($count): $projects"
+          if [ -n "$projects" ]; then
+            rm -f /tmp/.X99-lock
+            Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+            XVFB_PID=$!
+            trap "kill $XVFB_PID 2>/dev/null || true" EXIT
+            export DISPLAY=:99
+            sleep 1
+            t0=$(date +%s)
+            yarn nx run-many -t e2e --projects="$projects" --nxBail --parallel=3
+            t1=$(date +%s)
+            echo "TIMING realistic_pr_e2e_react=$((t1 - t0))s"
+          fi
+
+      - name: Azure Blob Nx Remote Cache stats
+        if: always()
+        run: |
+          echo -n "BLOB_CACHE_STATS: "
+          curl -s http://127.0.0.1:4242/healthz; echo
