@@ -18,6 +18,7 @@ export const useButton_unstable = (
 ): ButtonState => {
   const { size: contextSize } = useButtonContext();
   const { appearance = 'secondary', shape = 'rounded', size = contextSize ?? 'medium', ...buttonProps } = props;
+  // Benchmark Run 3B: 1-line react-button edit for warm Azure Blob PR timing.
   const state = useButtonBase_unstable(buttonProps, ref);
 
   return {
