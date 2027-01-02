@@ -1,0 +1,7 @@
+{
+  "type": "none",
+  "comment": "chore: enable Playwright fullyParallel in CI for web-components",
+  "packageName": "@fluentui/web-components",
+  "email": "robertpenner@microsoft.com",
+  "dependentChangeType": "none"
+}
