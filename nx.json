@@ -43,7 +43,13 @@
         "production",
         "^production",
         "{workspaceRoot}/tsconfig.base.json",
-        "{workspaceRoot}/scripts/api-extractor/api-extractor.*.json"
+        "{workspaceRoot}/scripts/api-extractor/api-extractor.*.json",
+        "{workspaceRoot}/tools/workspace-plugin/src/executors/generate-api/**/*",
+        "!{workspaceRoot}/tools/workspace-plugin/src/executors/generate-api/**/*.spec.*",
+        "{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/*",
+        "!{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/*.spec.*",
+        "!{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/__fixtures__/**/*",
+        "{workspaceRoot}/tools/workspace-plugin/src/utils.ts"
       ],
       "cache": true,
       "syncGenerators": [

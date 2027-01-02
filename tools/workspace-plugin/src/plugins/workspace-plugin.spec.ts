@@ -913,6 +913,12 @@ describe(`workspace-plugin`, () => {
                         "{projectRoot}/src/**/*.{ts,tsx}",
                         "{workspaceRoot}/tsconfig.base.json",
                         "{workspaceRoot}/scripts/api-extractor/api-extractor.*.json",
+                        "{workspaceRoot}/tools/workspace-plugin/src/executors/generate-api/**/*",
+                        "!{workspaceRoot}/tools/workspace-plugin/src/executors/generate-api/**/*.spec.*",
+                        "{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/*",
+                        "!{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/*.spec.*",
+                        "!{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/__fixtures__/**/*",
+                        "{workspaceRoot}/tools/workspace-plugin/src/utils.ts",
                         Object {
                           "externalDependencies": Array [
                             "@microsoft/api-extractor",
@@ -1062,6 +1068,12 @@ describe(`workspace-plugin`, () => {
                         "{projectRoot}/src/**/*.{ts,tsx}",
                         "{workspaceRoot}/tsconfig.base.json",
                         "{workspaceRoot}/scripts/api-extractor/api-extractor.*.json",
+                        "{workspaceRoot}/tools/workspace-plugin/src/executors/generate-api/**/*",
+                        "!{workspaceRoot}/tools/workspace-plugin/src/executors/generate-api/**/*.spec.*",
+                        "{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/*",
+                        "!{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/*.spec.*",
+                        "!{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/__fixtures__/**/*",
+                        "{workspaceRoot}/tools/workspace-plugin/src/utils.ts",
                         Object {
                           "externalDependencies": Array [
                             "@microsoft/api-extractor",
@@ -1321,6 +1333,12 @@ describe(`workspace-plugin`, () => {
           '{projectRoot}/src/**/*.{ts,tsx}',
           '{workspaceRoot}/tsconfig.base.json',
           '{workspaceRoot}/scripts/api-extractor/api-extractor.*.json',
+          '{workspaceRoot}/tools/workspace-plugin/src/executors/generate-api/**/*',
+          '!{workspaceRoot}/tools/workspace-plugin/src/executors/generate-api/**/*.spec.*',
+          '{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/*',
+          '!{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/*.spec.*',
+          '!{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/__fixtures__/**/*',
+          '{workspaceRoot}/tools/workspace-plugin/src/utils.ts',
           { externalDependencies: ['@microsoft/api-extractor', 'typescript'] },
         ]);
         expect(target?.outputs).toEqual(['{projectRoot}/dist/index.d.ts', '{projectRoot}/etc/proj.api.md']);

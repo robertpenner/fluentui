@@ -672,6 +672,12 @@ function buildGenerateApiTarget(
       rootTsconfigInput,
       // trigger affected or cache invalidation on generate-api target if scripts-api-extractor changed
       '{workspaceRoot}/scripts/api-extractor/api-extractor.*.json',
+      '{workspaceRoot}/tools/workspace-plugin/src/executors/generate-api/**/*',
+      '!{workspaceRoot}/tools/workspace-plugin/src/executors/generate-api/**/*.spec.*',
+      '{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/*',
+      '!{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/*.spec.*',
+      '!{workspaceRoot}/tools/workspace-plugin/src/executors/build/**/__fixtures__/**/*',
+      '{workspaceRoot}/tools/workspace-plugin/src/utils.ts',
       { externalDependencies: ['@microsoft/api-extractor', 'typescript'] },
     ],
     // When exportSubpaths or declaration assets are enabled, use broad globs for dist outputs
