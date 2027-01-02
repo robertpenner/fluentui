@@ -62,6 +62,8 @@ describe(`type-check-plugin`, () => {
                     "inputs": Array [
                       "default",
                       "^production",
+                      "{workspaceRoot}/package.json",
+                      "{workspaceRoot}/yarn.lock",
                       "{projectRoot}/tsconfig.json",
                       "{projectRoot}/tsconfig*.json",
                       "{workspaceRoot}/tsconfig.base.json",

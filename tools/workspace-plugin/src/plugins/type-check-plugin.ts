@@ -132,7 +132,7 @@ export function buildTypeCheckTarget(
             '{workspaceRoot}/tools/workspace-plugin/src/plugins/type-check-plugin.ts',
             '{workspaceRoot}/tools/workspace-plugin/src/plugins/shared.ts',
           ]
-        : ['^production']),
+        : ['^production', '{workspaceRoot}/package.json', '{workspaceRoot}/yarn.lock']),
       '{projectRoot}/tsconfig.json',
       '{projectRoot}/tsconfig*.json',
       rootTsconfigInput,

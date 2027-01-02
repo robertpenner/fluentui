@@ -391,6 +391,8 @@ describe(`workspace-plugin`, () => {
           "{workspaceRoot}/jest.preset.js",
           "{workspaceRoot}/scripts/jest/src/shared.js",
           "{workspaceRoot}/scripts/jest/src/conformance-cache-env.js",
+          "{workspaceRoot}/package.json",
+          "{workspaceRoot}/yarn.lock",
           Object {
             "externalDependencies": Array [
               "jest",
@@ -1153,6 +1155,8 @@ describe(`workspace-plugin`, () => {
                       "inputs": Array [
                         "default",
                         "^production",
+                        "{workspaceRoot}/package.json",
+                        "{workspaceRoot}/yarn.lock",
                         "{projectRoot}/tsconfig.json",
                         "{projectRoot}/tsconfig*.json",
                         "{workspaceRoot}/tsconfig.base.json",

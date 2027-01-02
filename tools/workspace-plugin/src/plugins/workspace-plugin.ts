@@ -711,6 +711,8 @@ function buildTestTarget(
       '{workspaceRoot}/jest.preset.js',
       '{workspaceRoot}/scripts/jest/src/shared.js',
       '{workspaceRoot}/scripts/jest/src/conformance-cache-env.js',
+      '{workspaceRoot}/package.json',
+      '{workspaceRoot}/yarn.lock',
       { externalDependencies: ['jest'] },
     ],
     outputs: ['{projectRoot}/coverage'],

@@ -18,7 +18,7 @@ on:
       targets:
         description: Comma-separated eligible Nx targets to record
         required: false
-        default: 'build-js'
+        default: 'build-js,type-check,lint,test'
         type: string
 
 permissions:
@@ -90,7 +90,7 @@ jobs:
           BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
           SWEEP_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.sweep_mode || (github.event_name == 'schedule' && 'full' || 'affected') }}
-          TARGETS_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.targets || 'build-js' }}
+          TARGETS_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.targets || 'build-js,type-check,lint,test' }}
           PLATFORM: ${{ matrix.platform }}
         run: |
           node - <<'EOF'
@@ -106,14 +106,15 @@ jobs:
           const headSha = (process.env.HEAD_SHA || 'HEAD').trim();
           const requestedSweep = (process.env.SWEEP_MODE || 'affected').trim();
 
+          const DEFAULT_TARGETS = 'build-js,type-check,lint,test';
           const requestedTargets = [...new Set(
-            (process.env.TARGETS_INPUT || 'build-js')
+            (process.env.TARGETS_INPUT || DEFAULT_TARGETS)
               .split(/[,\s]+/)
               .map(t => t.trim())
               .filter(Boolean),
           )];
           if (requestedTargets.length === 0) {
-            requestedTargets.push('build-js');
+            requestedTargets.push(...DEFAULT_TARGETS.split(','));
           }
 
           const eligibleByTarget = new Map();

@@ -203,19 +203,7 @@ function mutatePackageExports(originalPackageJson) {
   return JSON.stringify(parsed, null, 2) + '\n';
 }
 
-async function verifyDeclarations({ workspaceRoot = process.cwd() } = {}) {
-  const dirtyBefore = getGitDiff(workspaceRoot, Object.values(MUTABLE_FILES));
-  if (dirtyBefore.length > 0) {
-    throw new Error(`Refusing to run with uncommitted edits in target files: ${dirtyBefore.join(', ')}`);
-  }
-  const workspaceCleanBefore = getGitDiff(workspaceRoot).length === 0;
-
-  const snapshots = new Map();
-  for (const relPath of Object.values(MUTABLE_FILES)) {
-    const absPath = resolve(workspaceRoot, relPath);
-    snapshots.set(absPath, readFileSync(absPath, 'utf8'));
-  }
-
+function createMutationTracker(snapshots) {
   // Track only files actually mutated during the active probe so untouched workspace files
   // are never overwritten and concurrent edits are detected instead of silently discarded.
   const activeMutations = new Map();
@@ -239,8 +227,8 @@ async function verifyDeclarations({ workspaceRoot = process.cwd() } = {}) {
   const restoreActiveMutations = ({ strict = true } = {}) => {
     const concurrentChanges = [];
     for (const [absPath, entry] of [...activeMutations.entries()]) {
-      if (strict && entry.expected !== null) {
-        const current = readFileSync(absPath, 'utf8');
+      if (entry.expected !== null) {
+        const current = existsSync(absPath) ? readFileSync(absPath, 'utf8') : null;
         if (current !== entry.expected) {
           concurrentChanges.push(absPath);
           activeMutations.delete(absPath);
@@ -251,13 +239,34 @@ async function verifyDeclarations({ workspaceRoot = process.cwd() } = {}) {
       activeMutations.delete(absPath);
     }
     if (concurrentChanges.length > 0) {
-      throw new Error(
-        `Detected concurrent workspace edit during verification; preserved modified files: ${concurrentChanges.join(
-          ', ',
-        )}`,
-      );
+      const message = `Detected concurrent workspace edit during verification; preserved modified files: ${concurrentChanges.join(
+        ', ',
+      )}`;
+      if (strict) {
+        throw new Error(message);
+      }
+      console.error(message);
     }
+    return concurrentChanges;
   };
+
+  return { activeMutations, applyMutation, trackToolWrittenFile, restoreActiveMutations };
+}
+
+async function verifyDeclarations({ workspaceRoot = process.cwd() } = {}) {
+  const dirtyBefore = getGitDiff(workspaceRoot, Object.values(MUTABLE_FILES));
+  if (dirtyBefore.length > 0) {
+    throw new Error(`Refusing to run with uncommitted edits in target files: ${dirtyBefore.join(', ')}`);
+  }
+  const workspaceCleanBefore = getGitDiff(workspaceRoot).length === 0;
+
+  const snapshots = new Map();
+  for (const relPath of Object.values(MUTABLE_FILES)) {
+    const absPath = resolve(workspaceRoot, relPath);
+    snapshots.set(absPath, readFileSync(absPath, 'utf8'));
+  }
+
+  const { applyMutation, trackToolWrittenFile, restoreActiveMutations } = createMutationTracker(snapshots);
 
   const workDir = resolve(workspaceRoot, '.nx', `verify-declarations-${randomUUID()}`);
   mkdirSync(workDir, { recursive: true });
@@ -448,7 +457,7 @@ async function verifyDeclarations({ workspaceRoot = process.cwd() } = {}) {
   } finally {
     process.off('SIGINT', handleTerminationSignal);
     process.off('SIGTERM', handleTerminationSignal);
-    restoreActiveMutations({ strict: false });
+    const preservedConcurrent = restoreActiveMutations({ strict: false });
     if (recorder) {
       await recorder.close().catch(() => {});
     }
@@ -460,6 +469,13 @@ async function verifyDeclarations({ workspaceRoot = process.cwd() } = {}) {
     }
     rmSync(workDir, { recursive: true, force: true });
 
+    if (preservedConcurrent.length > 0) {
+      throw new Error(
+        `Detected concurrent workspace edit during verification; preserved modified files: ${preservedConcurrent.join(
+          ', ',
+        )}`,
+      );
+    }
     const remainingDirtyTargets = getGitDiff(workspaceRoot, Object.values(MUTABLE_FILES));
     if (remainingDirtyTargets.length > 0) {
       throw new Error(`Working tree restoration failed for: ${remainingDirtyTargets.join(', ')}`);
@@ -486,6 +502,7 @@ if (require.main === module) {
 
 module.exports = {
   MUTABLE_FILES,
+  createMutationTracker,
   declarationDigest,
   mutateDependentTypeError,
   mutateImplementationOnly,

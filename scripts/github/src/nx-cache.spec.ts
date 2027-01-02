@@ -21,6 +21,7 @@ const { formatPolicyManifest, generatePolicyManifest } = require(join(scripts, '
 const { startCacheServer } = require(join(scripts, 'server.js'));
 const { publishCandidates, stageFilterCandidates } = require(join(scripts, 'publish.js'));
 const { markdown, summarize } = require(join(scripts, 'metrics.js'));
+const { createMutationTracker } = require(join(scripts, 'verify-declarations.js'));
 
 const platform = 'Linux-X64';
 const otherPlatform = 'macOS-ARM64';
@@ -947,5 +948,68 @@ describe('Nx cache metrics summary', () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Declaration verifier mutation tracker and workflow wiring', () => {
+  it('preserves concurrent edits during non-strict cleanup without throwing and restores untouched files', () => {
+    const tempDir = resolve(__dirname, `nx-verify-tracker-${randomUUID()}`);
+    mkdirSync(tempDir, { recursive: true });
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const fileA = join(tempDir, 'a.ts');
+      const fileB = join(tempDir, 'b.ts');
+      writeFileSync(fileA, 'original-a', 'utf8');
+      writeFileSync(fileB, 'original-b', 'utf8');
+
+      const tracker = createMutationTracker(
+        new Map([
+          [fileA, 'original-a'],
+          [fileB, 'original-b'],
+        ]),
+      );
+      tracker.applyMutation(fileA, 'mutated-a');
+      tracker.applyMutation(fileB, 'mutated-b');
+
+      // Concurrent external edit to fileA while verifier is running
+      writeFileSync(fileA, 'concurrent-user-edit', 'utf8');
+
+      const preserved = tracker.restoreActiveMutations({ strict: false });
+      expect(preserved).toEqual([fileA]);
+      expect(readFileSync(fileA, 'utf8')).toBe('concurrent-user-edit');
+      expect(readFileSync(fileB, 'utf8')).toBe('original-b');
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(fileA));
+
+      // Strict mode still throws while preserving concurrent edits and restoring clean mutations
+      writeFileSync(fileA, 'original-a', 'utf8');
+      tracker.applyMutation(fileA, 'mutated-a-2');
+      tracker.applyMutation(fileB, 'mutated-b-2');
+      writeFileSync(fileA, 'concurrent-user-edit-2', 'utf8');
+      expect(() => tracker.restoreActiveMutations({ strict: true })).toThrow(/concurrent workspace edit/i);
+      expect(readFileSync(fileA, 'utf8')).toBe('concurrent-user-edit-2');
+      expect(readFileSync(fileB, 'utf8')).toBe('original-b');
+    } finally {
+      errorSpy.mockRestore();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('publishes all policy-eligible targets automatically in nx-cache-master.yml and checks manifest in main-hygiene', () => {
+    const manifest = loadPolicyManifest();
+    const manifestTargets = [
+      ...new Set(Object.keys(manifest.tasks).map(id => id.slice(id.lastIndexOf(':') + 1))),
+    ].sort();
+
+    const masterWorkflow = readFileSync(resolve(workspaceRoot, '.github/workflows/nx-cache-master.yml'), 'utf8');
+    const targetsEnvMatch = masterWorkflow.match(/TARGETS_INPUT:[^\n]*\|\|\s*'([^']+)'/);
+    expect(targetsEnvMatch).not.toBeNull();
+    const autoTargets = targetsEnvMatch![1]
+      .split(/[,\s]+/)
+      .filter(Boolean)
+      .sort();
+    expect(autoTargets).toEqual(manifestTargets);
+
+    const prWorkflow = readFileSync(resolve(workspaceRoot, '.github/workflows/pr.yml'), 'utf8');
+    expect(prWorkflow).toContain('node .github/scripts/nx-cache/generate-policy-manifest.js --check');
   });
 });

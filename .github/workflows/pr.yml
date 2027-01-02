@@ -127,6 +127,7 @@ jobs:
         run: |
           yarn nx run workspace-plugin:check-graph
           yarn nx sync:check
+          node .github/scripts/nx-cache/generate-policy-manifest.js --check
           yarn nx g @fluentui/workspace-plugin:tsconfig-base-all --verify
           yarn nx g @fluentui/workspace-plugin:normalize-package-dependencies --verify
           yarn nx g @fluentui/workspace-plugin:verify-peer-dependencies --tag=vNext
