@@ -886,7 +886,7 @@ function buildReactIntegrationTesterProjectConfiguration(
         outputs: [
           `{workspaceRoot}/tmp/rit/react-${reactVersion}/${config.projectJSON.name}-react-${reactVersion}-${projectSuffixId}`,
         ],
-        // this should be set via nx.json - usually `^build` (depends on project)
+        // prepare only renders RIT templates under tmp/rit/ and requires no upstream builds
         dependsOn: [],
         metadata: {
           technologies: ['react-integration-tester'],
@@ -910,7 +910,7 @@ function buildReactIntegrationTesterProjectConfiguration(
           cache: true,
           inputs,
           outputs: [],
-          dependsOn: [targetNamePrepare],
+          dependsOn: [targetNamePrepare, '^build'],
           metadata: {
             technologies: ['react-integration-tester'],
             description: `Run react integration tests against React ${reactVersion}`,
@@ -934,15 +934,24 @@ function buildReactIntegrationTesterProjectConfiguration(
           targets[targetName] = defaultTargetDefinition;
         }
       } else {
+        const projectTestDependsOn = config.projectJSON.targets?.test?.dependsOn;
+        const dependsOn: TargetConfiguration['dependsOn'] =
+          runOption === 'e2e'
+            ? [targetNamePrepare, { target: 'build', projects: ['scripts-cypress'] }]
+            : [
+                targetNamePrepare,
+                ...(isv8Lib ? ['^build'] : []),
+                ...(projectTestDependsOn ?? []).filter(dep => !(isv8Lib && dep === '^build')),
+              ];
+
         targets[targetName] = {
           command: `${ritBin} --project-id ${projectSuffixId} --react ${reactVersion} --run ${runOption} --verbose`,
           options: { cwd: '{projectRoot}' },
           cache: true,
           inputs,
           outputs: [],
-          parallelism: runOption === 'e2e' ? false : true,
-          // this should be set via nx.json
-          dependsOn: [targetNamePrepare],
+          parallelism: true,
+          dependsOn,
           metadata: {
             technologies: ['react-integration-tester'],
             description: `Run react integration tests against React ${reactVersion}`,
