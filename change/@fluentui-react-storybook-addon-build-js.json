@@ -1,6 +1,6 @@
 {
   "type": "none",
-  "comment": "chore: add build-js target dependencies so storybook builds skip TypeScript declaration emit",
+  "comment": "chore: add build-js target dependencies and declare babel-preset-storybook-full-source build dependency on type-check",
   "packageName": "@fluentui/react-storybook-addon",
   "email": "robertpenner@microsoft.com",
   "dependentChangeType": "none"

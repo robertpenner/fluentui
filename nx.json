@@ -137,6 +137,9 @@
         "{projectRoot}/eslint.config.{js,cjs,mjs}",
         "{workspaceRoot}/eslint.config.{js,cjs,mjs}",
         "{workspaceRoot}/packages/eslint-plugin/src/**/*.js",
+        "{workspaceRoot}/packages/react-components/eslint-plugin-react-components/src/**/*",
+        "!{workspaceRoot}/packages/react-components/eslint-plugin-react-components/src/**/*.spec.*",
+        "{workspaceRoot}/packages/react-components/eslint-plugin-react-components/package.json",
         "{workspaceRoot}/package.json",
         "{workspaceRoot}/tools/workspace-plugin/src/plugins/workspace-manifest-index.js",
         {

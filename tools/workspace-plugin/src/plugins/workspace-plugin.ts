@@ -756,6 +756,9 @@ function buildLintTarget(projectRoot: string, config: TaskBuilderConfig): Target
     '{projectRoot}/eslint.config.{js,cjs,mjs}',
     '{workspaceRoot}/eslint.config.{js,cjs,mjs}',
     '{workspaceRoot}/packages/eslint-plugin/src/**/*.js',
+    '{workspaceRoot}/packages/react-components/eslint-plugin-react-components/src/**/*',
+    '!{workspaceRoot}/packages/react-components/eslint-plugin-react-components/src/**/*.spec.*',
+    '{workspaceRoot}/packages/react-components/eslint-plugin-react-components/package.json',
     '{workspaceRoot}/package.json',
     ...(isV9StoriesProject
       ? [
