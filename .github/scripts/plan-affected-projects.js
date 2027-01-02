@@ -26,6 +26,42 @@ const apps = {
 const appProjects = Object.values(apps).flat();
 const ritE2eExclude = ['react-19-tests-v9', 'react-charting', 'react'];
 const ritTestExclude = ['react-19-tests-v9'];
+const mainHeavy = [
+  'react-components',
+  'react-headless-components-preview',
+  'react',
+  'react-charting',
+  'react-table',
+  'react-menu',
+  'react-combobox',
+  'web-components',
+];
+const mainMinProjectsPerShard = 4;
+const ritE2eSolo = ['react-headless-components-preview'];
+const ritE2eHeavy = ['react-examples', 'react-menu', 'react-combobox', 'react-table', 'rit-tests-v8'];
+const ritTestHeavy = [
+  'react-combobox',
+  'react-headless-components-preview',
+  'react-components',
+  'react-table',
+  'react-menu',
+];
+const ritSoloTestSkipMaxNonSoloE2e = 12;
+const ritTestMinProjectsPerShard = 4;
+
+function uniqueFilteredProjects(projects, exclude = []) {
+  const excludeSet = new Set(exclude);
+  return Array.from(new Set(projects.filter(name => !excludeSet.has(name))));
+}
+
+function effectiveShardTotal(projects, maxShards, { heavy = [], minProjectsPerShard = 1 } = {}) {
+  if (projects.length === 0) {
+    return 0;
+  }
+  const heavySet = new Set(heavy);
+  const heavyCount = projects.filter(name => heavySet.has(name)).length;
+  return Math.min(maxShards, Math.max(1, heavyCount, Math.ceil(projects.length / minProjectsPerShard)));
+}
 
 function shards(total) {
   return Array.from({ length: total }, (_, shard) => ({ shard }));
@@ -222,22 +258,17 @@ function selectWorkerProjects(group, row, lookup) {
   const { shard, 'react-version': version } = row;
   const select = (key, options) => selectShardProjects(checkNames(lookup(key)), { shard, ...options }).join(',');
   switch (group) {
-    case 'main':
+    case 'main': {
+      const projects = checkNames(lookup('main'));
+      const total = effectiveShardTotal(uniqueFilteredProjects(projects), layout.main.length, {
+        heavy: mainHeavy,
+        minProjectsPerShard: mainMinProjectsPerShard,
+      });
       return {
-        projects: select('main', {
-          total: layout.main.length,
-          heavy: [
-            'react-components',
-            'react-headless-components-preview',
-            'react',
-            'react-charting',
-            'react-table',
-            'react-menu',
-            'react-combobox',
-            'web-components',
-          ],
-        }),
+        projects:
+          total > 0 && shard < total ? selectShardProjects(projects, { shard, total, heavy: mainHeavy }).join(',') : '',
       };
+    }
     case 'integration':
       return { projects: select('integration', { total: 1 }) };
     case 'apps':
@@ -253,26 +284,53 @@ function selectWorkerProjects(group, row, lookup) {
       };
     case 'wc':
       return { projects: select('e2e', { total: 1, shard: 0, includeOnly: ['web-components'] }) };
-    case 'rit':
-      return {
-        e2e_projects: select(`e2e${version}`, {
-          total: ritShardCount,
-          exclude: ritE2eExclude,
-          solo: ['react-headless-components-preview'],
-          heavy: ['react-examples', 'react-menu', 'react-combobox', 'react-table', 'rit-tests-v8'],
-        }),
-        test_projects: select(`test${version}`, {
-          total: ritShardCount,
-          exclude: ritTestExclude,
-          heavy: [
-            'react-combobox',
-            'react-headless-components-preview',
-            'react-components',
-            'react-table',
-            'react-menu',
-          ],
-        }),
-      };
+    case 'rit': {
+      const e2eNames = checkNames(lookup(`e2e${version}`));
+      const testNames = checkNames(lookup(`test${version}`));
+      const e2eActive = uniqueFilteredProjects(e2eNames, ritE2eExclude);
+      const testActive = uniqueFilteredProjects(testNames, ritTestExclude);
+
+      const e2e_projects = selectShardProjects(e2eNames, {
+        shard,
+        total: ritShardCount,
+        exclude: ritE2eExclude,
+        solo: ritE2eSolo,
+        heavy: ritE2eHeavy,
+      }).join(',');
+
+      const e2eSoloSet = new Set(ritE2eSolo);
+      const e2eHeavySet = new Set(ritE2eHeavy);
+      const activeSoloCount = ritE2eSolo.filter(name => e2eActive.includes(name)).length;
+      const nonSoloE2e = e2eActive.filter(name => !e2eSoloSet.has(name));
+      const nonSoloHeavyCount = nonSoloE2e.filter(name => e2eHeavySet.has(name)).length;
+      // When a solo E2E outlier occupies shard 0 and the remaining E2E shards are light,
+      // keep test_projects off shard 0 so the solo E2E runner is not double-loaded.
+      const reservedShards =
+        ritShardCount > 1 &&
+        activeSoloCount > 0 &&
+        nonSoloHeavyCount === 0 &&
+        nonSoloE2e.length <= ritSoloTestSkipMaxNonSoloE2e
+          ? Math.min(activeSoloCount, ritShardCount - 1)
+          : 0;
+
+      const availableTestShards = ritShardCount - reservedShards;
+      const testTotal = effectiveShardTotal(testActive, availableTestShards, {
+        heavy: ritTestHeavy,
+        minProjectsPerShard: ritTestMinProjectsPerShard,
+      });
+      const testShard = shard - reservedShards;
+      const test_projects =
+        testTotal > 0 && testShard >= 0 && testShard < testTotal
+          ? selectShardProjects(testNames, {
+              shard: testShard,
+              total: testTotal,
+              exclude: ritTestExclude,
+              heavy: ritTestHeavy,
+            }).join(',')
+          : '';
+
+      return { e2e_projects, test_projects };
+    }
     case 'vrt': {
       const names = lookup('vrt');
       checkVrtProjects(names);

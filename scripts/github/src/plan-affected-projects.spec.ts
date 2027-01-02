@@ -232,8 +232,107 @@ describe('pre-matrix CI routing', () => {
     },
   );
 
+  it('consolidates tiny main runs onto fewer shards while preserving heavy-project parallelism', () => {
+    const modeA = [
+      'react-headless-components-preview',
+      'public-docsite-v9-headless',
+      'react-headless-components-preview-stories',
+    ];
+    const modeAPlan = planCiMatrices({ ...empty, main: modeA });
+    expect(modeAPlan.main_matrix.include).toHaveLength(1);
+    expect(modeAPlan.main_matrix.include[0].shard).toBe(0);
+    expect(modeAPlan.main_matrix.include[0].projects.split(',').sort()).toEqual([...modeA].sort());
+    expect(selectWorkerProjects('main', { shard: 1 }, () => modeA).projects).toBe('');
+
+    const fiveSmall = ['a', 'b', 'c', 'd', 'e'];
+    const fivePlan = planCiMatrices({ ...empty, main: fiveSmall });
+    expect(fivePlan.main_matrix.include).toHaveLength(2);
+    expect(selectWorkerProjects('main', { shard: 0 }, () => fiveSmall).projects).toBe(
+      fivePlan.main_matrix.include[0].projects,
+    );
+    expect(selectWorkerProjects('main', { shard: 1 }, () => fiveSmall).projects).toBe(
+      fivePlan.main_matrix.include[1].projects,
+    );
+    expect(selectWorkerProjects('main', { shard: 2 }, () => fiveSmall).projects).toBe('');
+
+    const twoHeavy = planCiMatrices({ ...empty, main: ['react', 'react-charting'] });
+    expect(twoHeavy.main_matrix.include).toEqual([
+      { shard: 0, projects: 'react' },
+      { shard: 1, projects: 'react-charting' },
+    ]);
+  });
+
+  it('keeps RIT test projects off the solo E2E shard when non-solo E2E load is light', () => {
+    const modeA = {
+      ...empty,
+      e2e17: ['react-headless-components-preview'],
+      test17: ['react-headless-components-preview', 'react-headless-components-preview-stories'],
+    };
+    const modeAPlan = planCiMatrices(modeA);
+    expect(modeAPlan.rit_matrix.include).toEqual([
+      { 'react-version': '17', shard: 0, e2e_projects: 'react-headless-components-preview', test_projects: '' },
+      {
+        'react-version': '17',
+        shard: 1,
+        e2e_projects: '',
+        test_projects: 'react-headless-components-preview,react-headless-components-preview-stories',
+      },
+    ]);
+    const lookup = jest.fn((key: keyof typeof modeA) => modeA[key]);
+    expect(selectWorkerProjects('rit', { 'react-version': '17', shard: 0 }, lookup)).toEqual({
+      e2e_projects: 'react-headless-components-preview',
+      test_projects: '',
+    });
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(
+      selectWorkerProjects('rit', { 'react-version': '17', shard: 2 }, (key: keyof typeof modeA) => modeA[key]),
+    ).toEqual({
+      e2e_projects: '',
+      test_projects: '',
+    });
+
+    const modeBTests = [
+      'react-headless-components-preview',
+      ...Array.from({ length: 15 }, (_, index) => `pkg-${String(index).padStart(2, '0')}`),
+    ];
+    const modeBPlan = planCiMatrices({
+      ...empty,
+      e2e17: [
+        'react-headless-components-preview',
+        'react-menu-grid-preview',
+        'react-portal-compat',
+        'react-tag-picker',
+        'react-timepicker-compat',
+      ],
+      test17: modeBTests,
+    });
+    expect(modeBPlan.rit_matrix.include).toHaveLength(4);
+    expect(modeBPlan.rit_matrix.include[0]).toEqual({
+      'react-version': '17',
+      shard: 0,
+      e2e_projects: 'react-headless-components-preview',
+      test_projects: '',
+    });
+    const modeBTestShards = modeBPlan.rit_matrix.include
+      .slice(1)
+      .map((row: { test_projects: string }) => row.test_projects.split(','));
+    expect(modeBTestShards.every((items: string[]) => items.length >= 5)).toBe(true);
+    expect(modeBTestShards.flat().sort()).toEqual([...modeBTests].sort());
+
+    const manyLightE2e = [
+      'react-headless-components-preview',
+      ...Array.from({ length: 13 }, (_, index) => `e2e-${String(index).padStart(2, '0')}`),
+    ];
+    const largeE2ePlan = planCiMatrices({
+      ...empty,
+      e2e17: manyLightE2e,
+      test17: modeBTests,
+    });
+    expect(largeE2ePlan.rit_matrix.include[0].test_projects).not.toBe('');
+  });
+
   it('rejects empty, duplicate, missing and malformed rows and inconsistent flags', () => {
-    const affected = { ...empty, main: ['a', 'b'] };
+    const affected = { ...empty, main: ['a', 'b', 'c', 'd', 'e'] };
     const plan = planCiMatrices(affected);
     const [a, b] = plan.main_matrix.include;
     for (const include of [
