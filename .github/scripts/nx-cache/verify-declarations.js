@@ -203,6 +203,24 @@ function mutatePackageExports(originalPackageJson) {
   return JSON.stringify(parsed, null, 2) + '\n';
 }
 
+const API_REPORT_ORIGINAL_REF_TYPE =
+  'export type RefObjectFunction<T> = React_2.RefObject<T | null> & ((value: T | null) => void);';
+const API_REPORT_PROBE_REF_TYPE_RE =
+  /export type RefObjectFunction<T> = React_2\.RefObject<T \| null> & \(\(value: T \| null\) => void\) & \{\r?\n?\s*readonly __verifyDeclarationProbe\?: true;?\r?\n?\s*\};/;
+
+function isExpectedApiReportProbe(original, current) {
+  if (typeof current !== 'string') {
+    return false;
+  }
+  if (current === original) {
+    return true;
+  }
+  if (!API_REPORT_PROBE_REF_TYPE_RE.test(current)) {
+    return false;
+  }
+  return current.replace(API_REPORT_PROBE_REF_TYPE_RE, API_REPORT_ORIGINAL_REF_TYPE) === original;
+}
+
 function createMutationTracker(snapshots) {
   // Track only files actually mutated during the active probe so untouched workspace files
   // are never overwritten and concurrent edits are detected instead of silently discarded.
@@ -218,24 +236,29 @@ function createMutationTracker(snapshots) {
     activeMutations.set(absPath, { original, expected: nextContent });
   };
 
-  const trackToolWrittenFile = absPath => {
+  const trackToolWrittenFile = (absPath, isExpectedContent) => {
+    if (typeof isExpectedContent !== 'function') {
+      throw new TypeError(`trackToolWrittenFile requires an expected-content validator for ${absPath}`);
+    }
     if (!activeMutations.has(absPath)) {
-      activeMutations.set(absPath, { original: snapshots.get(absPath), expected: null });
+      activeMutations.set(absPath, { original: snapshots.get(absPath), expected: isExpectedContent });
     }
   };
 
   const restoreActiveMutations = ({ strict = true } = {}) => {
     const concurrentChanges = [];
     for (const [absPath, entry] of [...activeMutations.entries()]) {
-      if (entry.expected !== null) {
-        const current = existsSync(absPath) ? readFileSync(absPath, 'utf8') : null;
-        if (current !== entry.expected) {
-          concurrentChanges.push(absPath);
-          activeMutations.delete(absPath);
-          continue;
-        }
+      const current = existsSync(absPath) ? readFileSync(absPath, 'utf8') : null;
+      const matchesExpected =
+        typeof entry.expected === 'function' ? entry.expected(current) : current === entry.expected;
+      if (!matchesExpected) {
+        concurrentChanges.push(absPath);
+        activeMutations.delete(absPath);
+        continue;
       }
-      writeFileSync(absPath, entry.original, 'utf8');
+      if (current !== entry.original) {
+        writeFileSync(absPath, entry.original, 'utf8');
+      }
       activeMutations.delete(absPath);
     }
     if (concurrentChanges.length > 0) {
@@ -385,8 +408,9 @@ async function verifyDeclarations({ workspaceRoot = process.cwd() } = {}) {
 
     // Invariant 3: Public .d.ts signature edit in react-utilities invalidates react-button:type-check hash.
     const reactUtilitiesApiPath = resolve(workspaceRoot, MUTABLE_FILES.reactUtilitiesApi);
+    const originalApiReport = snapshots.get(reactUtilitiesApiPath);
     applyMutation(useMergedRefsPath, mutatePublicSignature(snapshots.get(useMergedRefsPath)));
-    trackToolWrittenFile(reactUtilitiesApiPath);
+    trackToolWrittenFile(reactUtilitiesApiPath, current => isExpectedApiReportProbe(originalApiReport, current));
     const inv3 = await runNxTypeCheck({
       workspaceRoot,
       cacheDir: join(workDir, 'nx-cache-inv3'),
@@ -504,6 +528,7 @@ module.exports = {
   MUTABLE_FILES,
   createMutationTracker,
   declarationDigest,
+  isExpectedApiReportProbe,
   mutateDependentTypeError,
   mutateImplementationOnly,
   mutatePackageExports,

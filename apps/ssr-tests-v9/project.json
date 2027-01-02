@@ -18,6 +18,13 @@
       "inputs": [
         "default",
         "^production",
+        "{workspaceRoot}/package.json",
+        "{workspaceRoot}/yarn.lock",
+        "{workspaceRoot}/.yarnrc.yml",
+        "{workspaceRoot}/typings/**/*",
+        "{workspaceRoot}/tools/workspace-plugin/src/executors/type-check/**/*",
+        "{workspaceRoot}/tools/workspace-plugin/src/plugins/type-check-plugin.ts",
+        "{workspaceRoot}/tools/workspace-plugin/src/plugins/shared.ts",
         "{workspaceRoot}/tsconfig.base.json",
         "{workspaceRoot}/.storybook/**",
         {

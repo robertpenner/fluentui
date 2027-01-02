@@ -9,6 +9,7 @@
         "default",
         "^production",
         "{workspaceRoot}/jest.preset.js",
+        "{workspaceRoot}/tsconfig.base.json",
         "{workspaceRoot}/scripts/jest/src/shared.js",
         "{workspaceRoot}/scripts/jest/src/conformance-cache-env.js",
         "{workspaceRoot}/package.json",
@@ -20,7 +21,19 @@
         "{workspaceRoot}/.github/scripts/plan-affected-projects.js",
         "{workspaceRoot}/.github/scripts/shard-affected-projects.js",
         "{workspaceRoot}/.github/scripts/nx-cache/**/*",
-        "{workspaceRoot}/.github/scripts/merge-vr-screenshots.js"
+        "{workspaceRoot}/.github/scripts/merge-vr-screenshots.js",
+        "{workspaceRoot}/packages/react-components/**/project.json",
+        "{workspaceRoot}/packages/react-components/**/package.json",
+        "{workspaceRoot}/packages/react-components/**/.swcrc",
+        "{workspaceRoot}/packages/react-components/**/tsconfig.json",
+        "{workspaceRoot}/packages/react-components/**/eslint.config.{js,cjs,mjs}",
+        "{workspaceRoot}/packages/react-components/**/jest.config.{js,cjs,ts}",
+        "{workspaceRoot}/packages/tokens/project.json",
+        "{workspaceRoot}/packages/tokens/package.json",
+        "{workspaceRoot}/packages/tokens/.swcrc",
+        "{workspaceRoot}/packages/tokens/tsconfig.json",
+        "{workspaceRoot}/packages/tokens/eslint.config.{js,cjs,mjs}",
+        "{workspaceRoot}/packages/tokens/jest.config.{js,cjs,ts}"
       ]
     }
   },

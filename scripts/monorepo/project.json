@@ -10,8 +10,11 @@
         "default",
         "^production",
         "{workspaceRoot}/jest.preset.js",
+        "{workspaceRoot}/tsconfig.base.json",
         "{workspaceRoot}/scripts/jest/src/shared.js",
         "{workspaceRoot}/scripts/jest/src/conformance-cache-env.js",
+        "{workspaceRoot}/package.json",
+        "{workspaceRoot}/yarn.lock",
         "{workspaceRoot}/**/package.json",
         "{workspaceRoot}/**/project.json",
         "{workspaceRoot}/nx.json"

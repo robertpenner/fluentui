@@ -22,7 +22,7 @@ const { formatPolicyManifest, generatePolicyManifest } = require(join(scripts, '
 const { startCacheServer } = require(join(scripts, 'server.js'));
 const { publishCandidates, stageFilterCandidates } = require(join(scripts, 'publish.js'));
 const { markdown, summarize } = require(join(scripts, 'metrics.js'));
-const { createMutationTracker } = require(join(scripts, 'verify-declarations.js'));
+const { createMutationTracker, isExpectedApiReportProbe } = require(join(scripts, 'verify-declarations.js'));
 
 const platform = 'Linux-X64';
 const otherPlatform = 'macOS-ARM64';
@@ -991,6 +991,87 @@ describe('Declaration verifier mutation tracker and workflow wiring', () => {
       errorSpy.mockRestore();
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  it('validates expected content for tool-written API reports and preserves concurrent edits', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'nx-verify-api-tracker-'));
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const apiPath = join(tempDir, 'react-utilities.api.md');
+      const originalApi = [
+        '// @public',
+        'export type RefObjectFunction<T> = React_2.RefObject<T | null> & ((value: T | null) => void);',
+        '',
+      ].join('\n');
+      writeFileSync(apiPath, originalApi, 'utf8');
+
+      const tracker = createMutationTracker(new Map([[apiPath, originalApi]]));
+      expect(() => tracker.trackToolWrittenFile(apiPath)).toThrow(/validator/i);
+
+      // 1. Expected API Extractor multi-line output is restored cleanly to original
+      tracker.trackToolWrittenFile(apiPath, (current: string | null) => isExpectedApiReportProbe(originalApi, current));
+      writeFileSync(
+        apiPath,
+        [
+          '// @public',
+          'export type RefObjectFunction<T> = React_2.RefObject<T | null> & ((value: T | null) => void) & {',
+          '    readonly __verifyDeclarationProbe?: true;',
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      expect(tracker.restoreActiveMutations({ strict: true })).toEqual([]);
+      expect(readFileSync(apiPath, 'utf8')).toBe(originalApi);
+
+      // 2. Concurrent edit to API report is preserved instead of overwritten during cleanup
+      tracker.trackToolWrittenFile(apiPath, (current: string | null) => isExpectedApiReportProbe(originalApi, current));
+      const concurrentApi = `${originalApi}\n// concurrent human edit\n`;
+      writeFileSync(apiPath, concurrentApi, 'utf8');
+      expect(tracker.restoreActiveMutations({ strict: false })).toEqual([apiPath]);
+      expect(readFileSync(apiPath, 'utf8')).toBe(concurrentApi);
+    } finally {
+      errorSpy.mockRestore();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('hashes generated subpath manifests and root workspace configs in nx.json and project overrides', () => {
+    const nxJson = JSON.parse(readFileSync(resolve(workspaceRoot, 'nx.json'), 'utf8'));
+    expect(nxJson.namedInputs.declarationOutputs).toContainEqual({
+      dependentTasksOutputFiles: '**/package.json',
+      transitive: true,
+    });
+    expect(nxJson.targetDefaults.test.inputs).toEqual(
+      expect.arrayContaining([
+        '{workspaceRoot}/tsconfig.base.json',
+        '{workspaceRoot}/package.json',
+        '{workspaceRoot}/yarn.lock',
+      ]),
+    );
+    expect(nxJson.targetDefaults['@nx/jest:jest'].inputs).toEqual(
+      expect.arrayContaining([
+        '{workspaceRoot}/tsconfig.base.json',
+        '{workspaceRoot}/package.json',
+        '{workspaceRoot}/yarn.lock',
+      ]),
+    );
+    expect(nxJson.targetDefaults.lint.inputs).toEqual(
+      expect.arrayContaining(['{workspaceRoot}/package.json', '{workspaceRoot}/yarn.lock']),
+    );
+
+    const ssrProject = JSON.parse(readFileSync(resolve(workspaceRoot, 'apps/ssr-tests-v9/project.json'), 'utf8'));
+    expect(ssrProject.targets['type-check'].inputs).toEqual(
+      expect.arrayContaining([
+        '{workspaceRoot}/package.json',
+        '{workspaceRoot}/yarn.lock',
+        '{workspaceRoot}/.yarnrc.yml',
+        '{workspaceRoot}/typings/**/*',
+        '{workspaceRoot}/tools/workspace-plugin/src/executors/type-check/**/*',
+        '{workspaceRoot}/tools/workspace-plugin/src/plugins/type-check-plugin.ts',
+        '{workspaceRoot}/tools/workspace-plugin/src/plugins/shared.ts',
+      ]),
+    );
   });
 
   it('publishes all policy-eligible targets automatically in nx-cache-master.yml and checks manifest in main-hygiene', () => {

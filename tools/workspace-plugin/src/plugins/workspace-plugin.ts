@@ -709,6 +709,7 @@ function buildTestTarget(
       'default',
       '^production',
       '{workspaceRoot}/jest.preset.js',
+      '{workspaceRoot}/tsconfig.base.json',
       '{workspaceRoot}/scripts/jest/src/shared.js',
       '{workspaceRoot}/scripts/jest/src/conformance-cache-env.js',
       '{workspaceRoot}/package.json',
@@ -786,6 +787,7 @@ function buildLintTarget(projectRoot: string, config: TaskBuilderConfig): Target
     '!{workspaceRoot}/packages/react-components/eslint-plugin-react-components/src/**/*.spec.*',
     '{workspaceRoot}/packages/react-components/eslint-plugin-react-components/package.json',
     '{workspaceRoot}/package.json',
+    '{workspaceRoot}/yarn.lock',
     ...(isV9StoriesProject
       ? [
           '{workspaceRoot}/packages/react-components/react-components/package.json',

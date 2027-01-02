@@ -121,18 +121,15 @@ export function buildTypeCheckTarget(
     inputs: [
       'default',
       ...(projectRoot && DECLARATION_INPUT_PILOT_ROOTS.has(projectRoot)
-        ? [
-            '^packageJson',
-            'declarationOutputs',
-            '{workspaceRoot}/package.json',
-            '{workspaceRoot}/yarn.lock',
-            '{workspaceRoot}/.yarnrc.yml',
-            '{workspaceRoot}/typings/**/*',
-            '{workspaceRoot}/tools/workspace-plugin/src/executors/type-check/**/*',
-            '{workspaceRoot}/tools/workspace-plugin/src/plugins/type-check-plugin.ts',
-            '{workspaceRoot}/tools/workspace-plugin/src/plugins/shared.ts',
-          ]
-        : ['^production', '{workspaceRoot}/package.json', '{workspaceRoot}/yarn.lock']),
+        ? ['^packageJson', 'declarationOutputs']
+        : ['^production']),
+      '{workspaceRoot}/package.json',
+      '{workspaceRoot}/yarn.lock',
+      '{workspaceRoot}/.yarnrc.yml',
+      '{workspaceRoot}/typings/**/*',
+      '{workspaceRoot}/tools/workspace-plugin/src/executors/type-check/**/*',
+      '{workspaceRoot}/tools/workspace-plugin/src/plugins/type-check-plugin.ts',
+      '{workspaceRoot}/tools/workspace-plugin/src/plugins/shared.ts',
       '{projectRoot}/tsconfig.json',
       '{projectRoot}/tsconfig*.json',
       rootTsconfigInput,
