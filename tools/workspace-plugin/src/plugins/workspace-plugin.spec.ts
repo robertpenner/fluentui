@@ -143,6 +143,7 @@ describe(`workspace-plugin`, () => {
     expect(getTargets(withExports, 'with-exports')?.attw).toMatchObject({
       executor: 'nx:run-commands',
       dependsOn: ['build'],
+      inputs: ['default', '^production', { externalDependencies: ['@arethetypeswrong/cli'] }],
       options: { cwd: 'with-exports', command: expect.stringContaining('attw --pack --profile node16') },
     });
     expect(getTargetsNames(noExports, 'no-exports')).not.toContain('attw');
@@ -154,27 +155,73 @@ describe(`workspace-plugin`, () => {
   it.each([
     ['array', ['packages/*', '!packages/excluded']],
     ['object', { packages: ['packages/*', '!packages/excluded'] }],
-  ])('should hash workspace manifests from %s patterns without component builds', async (_format, workspaces) => {
-    await tempFs.createFiles({
-      'package.json': serializeJson({ workspaces }),
-      'proj/project.json': serializeJson({}),
-      'proj/package.json': serializeJson({}),
-      'proj/eslint.config.js': 'module.exports = {}',
-    });
-    const results = await createNodesFunction(['proj/project.json'], options, context);
-    const lint = getTargets(results)?.lint;
+  ])(
+    'should use project-scoped lint inputs without workspace-wide manifest globs from %s patterns',
+    async (_format, workspaces) => {
+      await tempFs.createFiles({
+        'package.json': serializeJson({ workspaces }),
+        'proj/project.json': serializeJson({}),
+        'proj/package.json': serializeJson({}),
+        'proj/eslint.config.js': 'module.exports = {}',
+      });
+      const results = await createNodesFunction(['proj/project.json'], options, context);
+      const lint = getTargets(results)?.lint;
 
-    expect(lint?.inputs).toEqual([
-      'default',
-      '{projectRoot}/eslint.{js,cjs,mjs}',
-      '{workspaceRoot}/eslint.config.{js,cjs,mjs}',
-      '{workspaceRoot}/packages/eslint-plugin/src/**/*.js',
-      '{workspaceRoot}/package.json',
-      '{workspaceRoot}/packages/*/package.json',
-      '!{workspaceRoot}/packages/excluded/package.json',
-      { externalDependencies: ['eslint', 'eslint-plugin-import', 'minimatch'] },
-    ]);
-    expect(lint?.dependsOn).toBeUndefined();
+      expect(lint?.inputs).toEqual([
+        'default',
+        '^packageJson',
+        '{projectRoot}/eslint.{js,cjs,mjs}',
+        '{workspaceRoot}/eslint.config.{js,cjs,mjs}',
+        '{workspaceRoot}/packages/eslint-plugin/src/**/*.js',
+        '{workspaceRoot}/package.json',
+        '{workspaceRoot}/tools/workspace-plugin/src/plugins/workspace-manifest-index.js',
+        { runtime: 'node ./tools/workspace-plugin/src/plugins/workspace-manifest-index.js' },
+        { externalDependencies: ['eslint', 'eslint-plugin-import', 'minimatch'] },
+      ]);
+      expect(lint?.inputs).not.toContainEqual(expect.stringMatching(/^!?\{workspaceRoot\}\/.*\/package\.json$/));
+      expect(lint?.dependsOn).toBeUndefined();
+    },
+  );
+
+  it('should use batched workspace-plugin:lint executor for validated vNext packages under packages/react-components', async () => {
+    await tempFs.createFiles({
+      'packages/react-components/react-foo/library/project.json': serializeJson({
+        projectType: 'library',
+        tags: ['vNext'],
+      }),
+      'packages/react-components/react-foo/library/package.json': serializeJson({}),
+      'packages/react-components/react-foo/library/eslint.config.cjs': 'module.exports = [];',
+      'packages/react-components/react-foo/library/src/index.ts': 'export const a = 1;',
+      'packages/react-components/react-bar/project.json': serializeJson({
+        projectType: 'library',
+        tags: ['vNext'],
+      }),
+      'packages/react-components/react-bar/package.json': serializeJson({}),
+      'packages/react-components/react-bar/eslint.config.js': "module.exports = [{ rules: { packageDir: ['.'] } }];",
+      'packages/react-components/react-bar/src/index.ts': 'export const b = 2;',
+    });
+
+    const validResults = await createNodesFunction(
+      ['packages/react-components/react-foo/library/project.json'],
+      options,
+      context,
+    );
+    const packageDirResults = await createNodesFunction(
+      ['packages/react-components/react-bar/project.json'],
+      options,
+      context,
+    );
+
+    expect(getTargets(validResults, 'packages/react-components/react-foo/library')?.lint).toMatchObject({
+      executor: '@fluentui/workspace-plugin:lint',
+      cache: true,
+      options: { lintTargets: ['src'] },
+    });
+    expect(getTargets(packageDirResults, 'packages/react-components/react-bar')?.lint).toMatchObject({
+      executor: 'nx:run-commands',
+      cache: true,
+      options: { cwd: 'packages/react-components/react-bar', command: 'eslint src' },
+    });
   });
 
   it('should add lint,test task only if configuration exists', async () => {
@@ -194,10 +241,15 @@ describe(`workspace-plugin`, () => {
         "executor": "nx:run-commands",
         "inputs": Array [
           "default",
+          "^packageJson",
           "{projectRoot}/eslint.{js,cjs,mjs}",
           "{workspaceRoot}/eslint.config.{js,cjs,mjs}",
           "{workspaceRoot}/packages/eslint-plugin/src/**/*.js",
           "{workspaceRoot}/package.json",
+          "{workspaceRoot}/tools/workspace-plugin/src/plugins/workspace-manifest-index.js",
+          Object {
+            "runtime": "node ./tools/workspace-plugin/src/plugins/workspace-manifest-index.js",
+          },
           Object {
             "externalDependencies": Array [
               "eslint",
@@ -221,7 +273,7 @@ describe(`workspace-plugin`, () => {
           ],
         },
         "options": Object {
-          "command": "yarn run -T eslint src",
+          "command": "eslint src",
           "cwd": "proj",
         },
         "outputs": Array [
@@ -235,11 +287,13 @@ describe(`workspace-plugin`, () => {
     expect(targets?.test).toMatchInlineSnapshot(`
       Object {
         "cache": true,
-        "command": "yarn run -T jest",
+        "command": "jest",
         "inputs": Array [
           "default",
           "^production",
           "{workspaceRoot}/jest.preset.js",
+          "{workspaceRoot}/scripts/jest/src/shared.js",
+          "{workspaceRoot}/scripts/jest/src/conformance-cache-env.js",
           Object {
             "externalDependencies": Array [
               "jest",
@@ -274,10 +328,12 @@ describe(`workspace-plugin`, () => {
     expect(targets?.['bundle-size']).toMatchInlineSnapshot(`
       Object {
         "cache": true,
-        "command": "yarn run -T monosize measure",
+        "command": "monosize measure",
         "inputs": Array [
+          "^production",
           "{workspaceRoot}/monosize.config.mjs",
           "{projectRoot}/monosize.config.mjs",
+          "{projectRoot}/package.json",
           "{projectRoot}/bundle-size",
           "{projectRoot}/src/**/*.tsx?",
           Object {
@@ -323,8 +379,8 @@ describe(`workspace-plugin`, () => {
     expect(getTargetsNames(noConfig, 'no-config')).not.toContain('verify-bundle-isolation');
     expect(getTargets(withConfig, 'with-config')?.['verify-bundle-isolation']).toEqual({
       cache: true,
-      dependsOn: ['build', '^build'],
-      command: 'yarn run -T verify-bundle-isolation',
+      dependsOn: ['build-js', '^build-js'],
+      command: 'verify-bundle-isolation',
       options: { cwd: 'with-config' },
       inputs: [
         'default',
@@ -338,6 +394,34 @@ describe(`workspace-plugin`, () => {
         description: 'Assert entry points do not bundle runtimes the package is meant to stay free of',
       },
     });
+  });
+
+  it('should include test files in e2e inputs for Cypress and Playwright projects', async () => {
+    await tempFs.createFiles({
+      'cy-proj/project.json': serializeJson({ name: 'cy-proj', projectType: 'library', tags: ['vNext'] }),
+      'cy-proj/package.json': serializeJson({ name: '@proj/cy-proj', private: true }),
+      'cy-proj/cypress.config.ts': 'export default {}',
+      'cy-proj/tsconfig.cy.json': serializeJson({}),
+      'pw-proj/project.json': serializeJson({ name: 'pw-proj', projectType: 'library', tags: ['vNext'] }),
+      'pw-proj/package.json': serializeJson({ name: '@proj/pw-proj', private: true }),
+      'pw-proj/playwright.config.ts': 'export default {}',
+      'pw-proj/tsconfig.spec.json': serializeJson({}),
+    });
+
+    const cyResults = await createNodesFunction(['cy-proj/project.json'], options, context);
+    const pwResults = await createNodesFunction(['pw-proj/project.json'], options, context);
+    const cyE2e = getTargets(cyResults, 'cy-proj')?.e2e;
+    const pwE2e = getTargets(pwResults, 'pw-proj')?.e2e;
+
+    expect(cyE2e?.command).toBe('cypress run --component');
+    expect(cyE2e?.metadata?.help?.command).toBe('yarn run -T cypress run --help');
+    expect(cyE2e?.inputs).not.toContain('!{projectRoot}/**/?(*.)+cy.[jt]s?(x)?');
+    expect(cyE2e?.inputs).not.toContain('!{projectRoot}/**/?(*.)+spec.[jt]s?(x)?');
+
+    expect(pwE2e?.command).toBe('playwright test');
+    expect(pwE2e?.metadata?.help?.command).toBe('yarn run -T playwright test --help');
+    expect(pwE2e?.inputs).not.toContain('!{projectRoot}/**/?(*.)+spec.[jt]s?(x)?');
+    expect(pwE2e?.inputs).not.toContain('!{projectRoot}/**/?(*.)+spec-e2e.[jt]s?(x)?');
   });
 
   describe(`v9 project nodes`, () => {
@@ -425,7 +509,7 @@ describe(`workspace-plugin`, () => {
         expect(targets['react-integration-testing--17--type-check']).toMatchInlineSnapshot(`
           Object {
             "cache": true,
-            "command": "yarn run -T rit --project-id ci --react 17 --run type-check --verbose",
+            "command": "rit --project-id ci --react 17 --run type-check --verbose",
             "dependsOn": Array [
               "react-integration-testing--17--prepare",
             ],
@@ -434,6 +518,8 @@ describe(`workspace-plugin`, () => {
               "production",
               "^production",
               "{workspaceRoot}/jest.preset.js",
+              "{workspaceRoot}/scripts/jest/src/shared.js",
+              "{workspaceRoot}/scripts/jest/src/conformance-cache-env.js",
               "{workspaceRoot}/tools/react-integration-tester/**",
             ],
             "metadata": Object {
@@ -455,13 +541,15 @@ describe(`workspace-plugin`, () => {
         expect(targets['react-integration-testing--17--prepare']).toMatchInlineSnapshot(`
           Object {
             "cache": true,
-            "command": "yarn run -T rit --prepare-only --no-install --project-id ci --react 17 --verbose",
+            "command": "rit --prepare-only --no-install --project-id ci --react 17 --verbose",
             "dependsOn": Array [],
             "inputs": Array [
               "default",
               "production",
               "^production",
               "{workspaceRoot}/jest.preset.js",
+              "{workspaceRoot}/scripts/jest/src/shared.js",
+              "{workspaceRoot}/scripts/jest/src/conformance-cache-env.js",
               "{workspaceRoot}/tools/react-integration-tester/**",
             ],
             "metadata": Object {
@@ -546,7 +634,7 @@ describe(`workspace-plugin`, () => {
         const targets = getTargets(results, 'proj/library')!;
 
         expect(targets['react-integration-testing--17--e2e'].command).toMatchInlineSnapshot(
-          `"yarn run -T rit --project-id ci --react 17 --run e2e --verbose"`,
+          `"rit --project-id ci --react 17 --run e2e --verbose"`,
         );
         expect(targets['react-integration-testing--17--prepare']).toBeDefined();
       });
@@ -572,7 +660,7 @@ describe(`workspace-plugin`, () => {
         const targets = getTargets(results, 'proj/library')!;
 
         expect(targets['react-integration-testing--17--test'].command).toMatchInlineSnapshot(
-          `"yarn run -T rit --project-id ci --react 17 --run test --verbose"`,
+          `"rit --project-id ci --react 17 --run test --verbose"`,
         );
         expect(targets['react-integration-testing--17--prepare']).toBeDefined();
       });
@@ -679,6 +767,7 @@ describe(`workspace-plugin`, () => {
         'format',
         'type-check',
         'generate-api',
+        'build-js',
         'build',
         'storybook',
         'start',
@@ -710,6 +799,7 @@ describe(`workspace-plugin`, () => {
                       "inputs": Array [
                         "{projectRoot}/package.json",
                         "{projectRoot}/.swcrc",
+                        "^production",
                         "{projectRoot}/config/api-extractor.json",
                         "{projectRoot}/tsconfig.json",
                         "{projectRoot}/tsconfig.lib.json",
@@ -742,7 +832,60 @@ describe(`workspace-plugin`, () => {
                         ],
                       },
                       "options": Object {
+                        "compileJs": false,
                         "enableGriffelRawStyles": true,
+                        "moduleOutput": Array [
+                          Object {
+                            "module": "es6",
+                            "outputPath": "lib",
+                          },
+                          Object {
+                            "module": "commonjs",
+                            "outputPath": "lib-commonjs",
+                          },
+                        ],
+                        "outputPathRoot": "{projectRoot}",
+                        "sourceRoot": "src",
+                      },
+                      "outputs": Array [
+                        "{projectRoot}/dist/index.d.ts",
+                        "{projectRoot}/etc/proj.api.md",
+                      ],
+                    },
+                    "build-js": Object {
+                      "cache": true,
+                      "dependsOn": Array [
+                        "^build-js",
+                      ],
+                      "executor": "@fluentui/workspace-plugin:build-js",
+                      "inputs": Array [
+                        "production",
+                        "^production",
+                        "{projectRoot}/package.json",
+                        "{projectRoot}/.swcrc",
+                        "{projectRoot}/tsconfig.json",
+                        "{projectRoot}/tsconfig.lib.json",
+                        "{projectRoot}/src/**/*.tsx?",
+                        Object {
+                          "externalDependencies": Array [
+                            "@swc/core",
+                            "babel-plugin-react-compiler",
+                          ],
+                        },
+                      ],
+                      "metadata": Object {
+                        "description": "Transpile project JavaScript without running TypeScript declaration emit or API Extractor",
+                        "help": Object {
+                          "command": "yarn run -T nx run proj:build-js --help",
+                          "example": Object {},
+                        },
+                        "technologies": Array [
+                          "swc",
+                        ],
+                      },
+                      "options": Object {
+                        "enableGriffelRawStyles": true,
+                        "generateApi": false,
                         "moduleOutput": Array [
                           Object {
                             "module": "es6",
@@ -759,8 +902,6 @@ describe(`workspace-plugin`, () => {
                       "outputs": Array [
                         "{projectRoot}/lib",
                         "{projectRoot}/lib-commonjs",
-                        "{projectRoot}/dist",
-                        "{projectRoot}/etc/proj.api.md",
                       ],
                     },
                     "clean": Object {
@@ -796,6 +937,7 @@ describe(`workspace-plugin`, () => {
                       "cache": true,
                       "executor": "@fluentui/workspace-plugin:generate-api",
                       "inputs": Array [
+                        "^production",
                         "{projectRoot}/config/api-extractor.json",
                         "{projectRoot}/tsconfig.json",
                         "{projectRoot}/tsconfig.lib.json",
@@ -843,6 +985,8 @@ describe(`workspace-plugin`, () => {
                         "production",
                         "^production",
                         "{workspaceRoot}/jest.preset.js",
+                        "{workspaceRoot}/scripts/jest/src/shared.js",
+                        "{workspaceRoot}/scripts/jest/src/conformance-cache-env.js",
                         "{workspaceRoot}/tools/react-integration-tester/**",
                       ],
                       "metadata": Object {
@@ -887,9 +1031,14 @@ describe(`workspace-plugin`, () => {
                     },
                     "type-check": Object {
                       "cache": true,
+                      "dependsOn": Array [
+                        "build",
+                        "^build",
+                      ],
                       "executor": "@fluentui/workspace-plugin:type-check",
                       "inputs": Array [
                         "default",
+                        "^production",
                         "{projectRoot}/tsconfig.json",
                         "{projectRoot}/tsconfig*.json",
                         Object {
@@ -962,7 +1111,7 @@ describe(`workspace-plugin`, () => {
       expect(targets?.storybook).toMatchInlineSnapshot(`
         Object {
           "cache": true,
-          "command": "yarn run -T storybook dev",
+          "command": "storybook dev",
           "inputs": Array [
             "production",
             "{workspaceRoot}/.storybook/**",
@@ -990,7 +1139,14 @@ describe(`workspace-plugin`, () => {
       expect(targets?.['test-ssr']).toMatchInlineSnapshot(`
         Object {
           "cache": true,
-          "command": "yarn run -T test-ssr \\"./src/**/*.stories.tsx\\"",
+          "command": "test-ssr \\"./src/**/*.stories.tsx\\"",
+          "dependsOn": Array [
+            "^build",
+          ],
+          "inputs": Array [
+            "default",
+            "^production",
+          ],
           "metadata": Object {
             "help": Object {
               "command": "yarn run -T test-ssr --help",
@@ -1031,6 +1187,7 @@ describe(`workspace-plugin`, () => {
         const target = await setupAndGetGenerateApiTarget();
 
         expect(target?.inputs).toEqual([
+          '^production',
           '{projectRoot}/config/api-extractor.json',
           '{projectRoot}/tsconfig.json',
           '{projectRoot}/tsconfig.lib.json',
@@ -1066,11 +1223,181 @@ describe(`workspace-plugin`, () => {
 
         const buildTarget = targets?.build;
         expect(buildTarget?.options?.generateApi).toEqual({ exportSubpaths: true });
-        expect(buildTarget?.outputs).toEqual([
+        expect(buildTarget?.options?.compileJs).toBe(false);
+        expect(buildTarget?.outputs).toEqual(['{projectRoot}/dist/**/*.d.ts', '{projectRoot}/etc/*.api.md']);
+      });
+
+      it('should include *.d.cts outputs for "type": "module" packages and forward declaration assets to build', async () => {
+        const declarationAssets = [
+          {
+            input: '{projectRoot}/src/unstable',
+            output: 'dist',
+            glob: '*.d.ts__tmpl__',
+            substitutions: { __tmpl__: '' },
+          },
+        ];
+        await tempFs.createFiles({
+          'proj/project.json': serializeJson({
+            root: 'proj',
+            name: 'proj',
+            projectType: 'library',
+            tags: ['vNext'],
+            targets: {
+              'generate-api': {
+                options: {
+                  assets: declarationAssets,
+                },
+              },
+            },
+          } satisfies ProjectConfiguration),
+          'proj/package.json': serializeJson({
+            name: '@proj/proj',
+            type: 'module',
+            private: true,
+          } satisfies Partial<PackageJson>),
+        });
+        const results = await createNodesFunction(['proj/project.json'], options, context);
+        const targets = getTargets(results);
+
+        expect(targets?.['generate-api']?.inputs).toEqual(
+          expect.arrayContaining(['{projectRoot}/package.json', '{projectRoot}/src/unstable/*.d.ts__tmpl__']),
+        );
+        expect(targets?.['generate-api']?.outputs).toEqual([
+          '{projectRoot}/dist/**/*.d.ts',
+          '{projectRoot}/dist/**/*.d.cts',
+          '{projectRoot}/etc/*.api.md',
+        ]);
+        expect(targets?.build?.options?.generateApi).toEqual({ assets: declarationAssets });
+      });
+    });
+
+    describe('build-js target', () => {
+      it('should create a JS-only build-js target without api-extractor inputs or dist declaration outputs', async () => {
+        await tempFs.createFiles({
+          'proj/project.json': serializeJson({
+            root: 'proj',
+            name: 'proj',
+            projectType: 'library',
+            tags: ['vNext'],
+            targets: {
+              build: {
+                options: {
+                  assets: [
+                    { input: '{projectRoot}/src/unstable', output: 'unstable', glob: '*.json__tmpl__' },
+                    { input: '{projectRoot}/src', output: 'dist', glob: 'styles.css' },
+                  ],
+                },
+              },
+            },
+          } satisfies ProjectConfiguration),
+          'proj/package.json': serializeJson({
+            name: '@proj/proj',
+            private: true,
+          } satisfies Partial<PackageJson>),
+        });
+
+        const results = await createNodesFunction(['proj/project.json'], options, context);
+        const targets = getTargets(results);
+        const buildJsTarget = targets?.['build-js'];
+        const buildTarget = targets?.build;
+
+        expect(buildJsTarget?.executor).toBe('@fluentui/workspace-plugin:build-js');
+        expect(buildJsTarget?.dependsOn).toEqual(['^build-js']);
+        expect(buildJsTarget?.options?.generateApi).toBe(false);
+        expect(buildJsTarget?.inputs).not.toContain('{projectRoot}/config/api-extractor.json');
+        expect(buildJsTarget?.outputs).toEqual([
           '{projectRoot}/lib',
           '{projectRoot}/lib-commonjs',
-          '{projectRoot}/dist',
-          '{projectRoot}/etc/*.api.md',
+          '{projectRoot}/unstable',
+          '{projectRoot}/dist/styles.css',
+        ]);
+        expect(buildTarget?.executor).toBe('@fluentui/workspace-plugin:build');
+        expect(buildTarget?.options?.compileJs).toBe(false);
+        expect(buildTarget?.outputs).toEqual(['{projectRoot}/dist/index.d.ts', '{projectRoot}/etc/proj.api.md']);
+      });
+
+      it('should include configured asset output directories in build outputs without duplicating base outputs', async () => {
+        await tempFs.createFiles({
+          'proj/project.json': serializeJson({
+            root: 'proj',
+            name: 'proj',
+            projectType: 'library',
+            tags: ['vNext'],
+            targets: {
+              build: {
+                options: {
+                  assets: [
+                    { input: './unstable/src', output: './unstable/', glob: '**/*' },
+                    { input: './src/jsx', output: 'jsx-runtime', glob: '*' },
+                    { input: './src/assets', output: 'dist/assets', glob: '*' },
+                    './src/manifest.json',
+                  ],
+                },
+              },
+            },
+          } satisfies ProjectConfiguration),
+          'proj/package.json': serializeJson({
+            name: '@proj/proj',
+            private: true,
+          } satisfies Partial<PackageJson>),
+        });
+        const results = await createNodesFunction(['proj/project.json'], options, context);
+        const buildJsTarget = getTargets(results)?.['build-js'];
+        const buildTarget = getTargets(results)?.build;
+
+        expect(buildJsTarget?.outputs).toEqual([
+          '{projectRoot}/lib',
+          '{projectRoot}/lib-commonjs',
+          '{projectRoot}/unstable',
+          '{projectRoot}/jsx-runtime',
+          '{projectRoot}/dist/assets',
+          '{projectRoot}/manifest.json',
+        ]);
+        expect(buildTarget?.outputs).toEqual(['{projectRoot}/dist/index.d.ts', '{projectRoot}/etc/proj.api.md']);
+      });
+
+      it('should include ^production and test files in cypress and playwright e2e inputs', async () => {
+        await tempFs.createFiles({
+          'cy-proj/project.json': serializeJson({
+            root: 'cy-proj',
+            name: 'cy-proj',
+            projectType: 'library',
+            tags: ['vNext'],
+          } satisfies ProjectConfiguration),
+          'cy-proj/package.json': serializeJson({
+            name: '@proj/cy-proj',
+            private: true,
+          } satisfies Partial<PackageJson>),
+          'cy-proj/cypress.config.ts': 'export default {};',
+          'cy-proj/tsconfig.cy.json': '{}',
+          'pw-proj/project.json': serializeJson({
+            root: 'pw-proj',
+            name: 'pw-proj',
+            projectType: 'library',
+            tags: ['vNext'],
+          } satisfies ProjectConfiguration),
+          'pw-proj/package.json': serializeJson({
+            name: '@proj/pw-proj',
+            private: true,
+          } satisfies Partial<PackageJson>),
+          'pw-proj/playwright.config.ts': 'export default {};',
+          'pw-proj/tsconfig.e2e.json': '{}',
+        });
+
+        const cyResults = await createNodesFunction(['cy-proj/project.json'], options, context);
+        const pwResults = await createNodesFunction(['pw-proj/project.json'], options, context);
+
+        expect(getTargets(cyResults, 'cy-proj')?.e2e?.inputs).toEqual([
+          'default',
+          '^production',
+          '{projectRoot}/cypress.config.ts',
+          { externalDependencies: ['cypress', '@cypress/react'] },
+        ]);
+        expect(getTargets(pwResults, 'pw-proj')?.e2e?.inputs).toEqual([
+          'default',
+          '^production',
+          '{projectRoot}/playwright.config.ts',
+          { externalDependencies: ['@playwright/test'] },
         ]);
       });
     });
@@ -1144,7 +1471,7 @@ describe(`workspace-plugin`, () => {
           expect(targets?.['react-compiler-analyzer--lint']).toMatchInlineSnapshot(`
             Object {
               "cache": true,
-              "command": "yarn run -T react-compiler-analyzer lint ./src",
+              "command": "react-compiler-analyzer lint ./src",
               "dependsOn": Array [
                 Object {
                   "projects": "react-compiler-analyzer",
@@ -1188,7 +1515,7 @@ describe(`workspace-plugin`, () => {
           expect(targets?.['react-compiler-analyzer--analyze']).toMatchInlineSnapshot(`
             Object {
               "cache": true,
-              "command": "yarn run -T react-compiler-analyzer analyze ./src",
+              "command": "react-compiler-analyzer analyze ./src",
               "dependsOn": Array [
                 Object {
                   "projects": "react-compiler-analyzer",
