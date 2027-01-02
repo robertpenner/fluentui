@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Server, createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
@@ -347,7 +348,7 @@ describe('Nx loopback cache server and publisher', () => {
   const typeCheckObjectPrefix = `/v${POLICY_VERSION}/cache/${typeCheckHash}`;
 
   beforeEach(async () => {
-    workDir = resolve(__dirname, `nx-cache-${randomUUID()}`);
+    workDir = mkdtempSync(join(tmpdir(), 'nx-cache-'));
     recordDir = join(workDir, 'records');
     stageDir = join(workDir, 'staged');
     mkdirSync(recordDir, { recursive: true });
@@ -926,8 +927,7 @@ describe('Nx cache metrics summary', () => {
   });
 
   it('CLI succeeds when --stats-file is omitted or points to a nonexistent file', () => {
-    const tempDir = resolve(__dirname, `nx-metrics-${randomUUID()}`);
-    mkdirSync(tempDir, { recursive: true });
+    const tempDir = mkdtempSync(join(tmpdir(), 'nx-metrics-'));
     try {
       const telemetryFile = join(tempDir, 'tasks.jsonl');
       writeFileSync(telemetryFile, JSON.stringify({ ...buildJsTask, startTime: 100, endTime: 1100 }) + '\n');
@@ -953,8 +953,7 @@ describe('Nx cache metrics summary', () => {
 
 describe('Declaration verifier mutation tracker and workflow wiring', () => {
   it('preserves concurrent edits during non-strict cleanup without throwing and restores untouched files', () => {
-    const tempDir = resolve(__dirname, `nx-verify-tracker-${randomUUID()}`);
-    mkdirSync(tempDir, { recursive: true });
+    const tempDir = mkdtempSync(join(tmpdir(), 'nx-verify-tracker-'));
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const fileA = join(tempDir, 'a.ts');
