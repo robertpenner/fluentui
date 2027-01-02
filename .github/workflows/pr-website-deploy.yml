@@ -8,16 +8,18 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NX_PARALLEL: 5 # ubuntu-latest = 4-core CPU / 16 GB of RAM | macos-15-xlarge (arm) = 5-core CPU / 14 GB of RAM
+  NX_PARALLEL: 8
   NX_PREFER_TS_NODE: true
   NX_VERBOSE_LOGGING: true
 
   BROWSERSLIST_IGNORE_OLD_DATA: true
+  CYPRESS_INSTALL_BINARY: '0'
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
 
 jobs:
   bundle:
-    if: ${{ github.repository_owner == 'microsoft' }}
-    runs-on: macos-15-xlarge
+    if: ${{ github.repository_owner == 'microsoft' || github.repository_owner == 'robertpenner' }}
+    runs-on: [self-hosted, azure-8]
     permissions:
       contents: 'read'
       actions: 'read'
@@ -26,31 +28,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          fetch-tags: false
+          filter: blob:none
+
+      - name: Reset local Nx cache and Blob sidecar stats
+        run: |
+          rm -rf "${NX_CACHE_DIRECTORY:-/mnt/nvme/nx-cache}" .nx/cache .nx/workspace-data
+          curl -fsS -X POST http://127.0.0.1:4242/reset-stats
+          echo ""
 
       - name: Derive appropriate SHAs for base and head for `nx affected` commands
         uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
         with:
           main-branch-name: 'master'
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          cache: 'yarn'
-          node-version: '22'
-
-      - run: echo number of CPUs "$(getconf _NPROCESSORS_ONLN)"
+      - run: echo "CPUs=$(getconf _NPROCESSORS_ONLN) Node=$(node -v) CacheServer=${NX_SELF_HOSTED_REMOTE_CACHE_SERVER:-unset}"
       - name: NodeJS heap default size
         run: node -e 'console.log(v8.getHeapStatistics().heap_size_limit / 1024 / 1024 + " MB");'
 
       - run: yarn install --immutable
+        env:
+          YARN_ENABLE_SCRIPTS: '0'
 
-      - name: Install Playwright Browsers
-        run: yarn playwright install --with-deps
-
-      - name: Bundle
-        run: yarn nx affected -t bundle --nxBail
-
-      - name: Build Storybooks
-        run: yarn nx affected -t build-storybook --nxBail
+      - name: Bundle and Build Storybooks
+        run: yarn nx affected -t bundle build-storybook --nxBail
 
       - name: Generate PR Deploy Site
         run: yarn nx run pr-deploy-site:generate:site
@@ -71,3 +72,9 @@ jobs:
           if-no-files-found: error
           path: |
             pr.txt
+
+      - name: Print Azure Blob Nx cache stats
+        if: always()
+        run: |
+          curl -fsS http://127.0.0.1:4242/healthz || true
+          echo ""

@@ -10,11 +10,15 @@ on:
 env:
   __FORCE_API_MD_UPDATE__: true
   __FORCE_SNAPSHOT_UPDATE__: true
+  NX_PARALLEL: 4
   NX_VERBOSE_LOGGING: true
+  CYPRESS_INSTALL_BINARY: '0'
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+  YARN_ENABLE_SCRIPTS: '0'
 
 jobs:
   check-tools:
-    if: ${{ github.repository_owner == 'microsoft' }}
+    if: ${{ github.repository_owner == 'microsoft' || github.repository_owner == 'robertpenner' }}
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
@@ -22,13 +26,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          fetch-tags: false
+          filter: blob:none
+
+      - name: Configure upstream remote for fork runs
+        if: ${{ github.repository_owner != 'microsoft' }}
+        shell: bash
+        run: |
+          git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/microsoft/fluentui.git
+          git fetch --no-tags --depth=1 upstream master
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
+          cache: 'yarn'
           node-version: '22'
 
       - run: yarn install --immutable
+        env:
+          YARN_ENABLE_SCRIPTS: '0'
 
       - run: yarn nx run scripts-executors:test --testNamePattern='smoke test'
 
