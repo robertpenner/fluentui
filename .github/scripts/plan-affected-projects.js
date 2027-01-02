@@ -97,8 +97,14 @@ function classifyDiff({ base, head, diff, isProjectRoot = () => false }) {
       if (!path || path.split('/').some(segment => !segment || segment === '.' || segment === '..')) {
         return fallback;
       }
-      // Workflow edits no longer invalidate every Nx target via namedInputs.default.
-      if (path.startsWith('.github/workflows/')) {
+      // Global config, lockfile, workflow, and composite action edits bypass
+      // per-project affected detection and run every target via forceAll fallback.
+      if (
+        path === 'nx.json' ||
+        path === 'yarn.lock' ||
+        path.startsWith('.github/workflows/') ||
+        path.startsWith('.github/actions/')
+      ) {
         return fallback;
       }
       if (isRootDoc(path, isProjectRoot)) {

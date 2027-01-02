@@ -47,8 +47,14 @@ describe('diff classifier', () => {
     expect(classifyDiff({ base, head, diff: `M\0${file}\0` }).mode).toBe('legacy');
   });
 
-  it('forces all targets on workflow changes even when Nx no longer treats pr.yml as a shared input', () => {
-    const diff = 'D\0docs/old.md\0M\0.github/workflows/pr.yml\0';
+  it.each([
+    'nx.json',
+    'yarn.lock',
+    '.github/workflows/pr.yml',
+    '.github/workflows/pr-vrt.yml',
+    '.github/actions/nx-cache/action.yml',
+  ])('forces all targets in legacy mode on global config, lockfile, workflow, or action change to %s', file => {
+    const diff = `D\0docs/old.md\0M\0${file}\0`;
     expect(classifyDiff({ base, head, diff })).toEqual({ mode: 'legacy', forceAll: true });
   });
 
@@ -296,5 +302,17 @@ describe('required-check results', () => {
     if (job === 'main') {
       expect(run({ HYGIENE_RESULT: 'skipped' })).toBe(1);
     }
+  });
+
+  it('wires react-compiler-analyzer to plan.outputs.force_all for full fallback on workflow changes', () => {
+    const job = workflows[0].jobs['react-compiler-analyzer'] as unknown as {
+      needs: string[];
+      steps: Array<{ name?: string; env?: Record<string, string>; run?: string }>;
+    };
+    expect(job.needs).toContain('plan');
+    const step = job.steps.find(s => s.name === 'React Compiler analysis');
+    expect(step?.env?.FORCE_ALL).toBe('${{ needs.plan.outputs.force_all }}');
+    expect(step?.run).toContain('yarn nx run-many -t react-compiler-analyzer--lint --nxBail');
+    expect(step?.run).toContain('yarn nx affected -t react-compiler-analyzer--lint --nxBail');
   });
 });

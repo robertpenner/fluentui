@@ -326,7 +326,8 @@ jobs:
           done
 
   react-compiler-analyzer:
-    if: ${{ github.repository_owner == 'microsoft' }}
+    needs: [plan]
+    if: ${{ github.repository_owner == 'microsoft' && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       NX_PARALLEL: 4
@@ -344,6 +345,7 @@ jobs:
           filter: blob:none
 
       - name: Derive appropriate SHAs for base and head for `nx affected` commands
+        if: needs.plan.outputs.force_all != 'true'
         uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
         with:
           main-branch-name: 'master'
@@ -357,9 +359,15 @@ jobs:
         env:
           YARN_ENABLE_SCRIPTS: '0'
 
-      - name: React Compiler analysis (affected)
+      - name: React Compiler analysis
+        env:
+          FORCE_ALL: ${{ needs.plan.outputs.force_all }}
         run: |
-          yarn nx affected -t react-compiler-analyzer--lint --nxBail
+          if [[ "$FORCE_ALL" == true ]]; then
+            yarn nx run-many -t react-compiler-analyzer--lint --nxBail
+          else
+            yarn nx affected -t react-compiler-analyzer--lint --nxBail
+          fi
 
   react-major-versions-integration-matrix:
     name: react-major-versions-integration (React ${{ matrix.react-version }}, shard ${{ matrix.shard }})

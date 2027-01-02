@@ -18,10 +18,14 @@
       "inputs": [
         "default",
         "^production",
+        "{workspaceRoot}/tsconfig.base.json",
         "{workspaceRoot}/.storybook/**",
         {
           "input": "production",
           "projects": ["babel-preset-storybook-full-source", "react-storybook-addon-export-to-sandbox"]
+        },
+        {
+          "externalDependencies": ["typescript"]
         }
       ]
     }
