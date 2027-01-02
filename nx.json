@@ -213,6 +213,11 @@
     "default": ["{projectRoot}/**/*", "sharedGlobals"],
     "sharedGlobals": [],
     "packageJson": ["{projectRoot}/package.json"],
+    "declarationOutputs": [
+      { "dependentTasksOutputFiles": "**/*.d.ts", "transitive": true },
+      { "dependentTasksOutputFiles": "**/*.d.cts", "transitive": true },
+      { "dependentTasksOutputFiles": "**/*.d.mts", "transitive": true }
+    ],
     "lintExtra": [],
     "production": [
       "default",
@@ -300,6 +305,5 @@
       ]
     }
   ],
-  "useLegacyCache": true,
   "analytics": false
 }
