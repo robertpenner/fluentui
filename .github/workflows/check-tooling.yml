@@ -41,8 +41,11 @@ jobs:
             while IFS= read -r file; do
               file=${file%$'\r'}
               case "$file" in
+                tools/workspace-plugin/executors.json | \
                 tools/workspace-plugin/src/executors/generate-api/* | \
                 tools/workspace-plugin/src/generators/prepare-initial-release/* | \
+                tools/workspace-plugin/src/plugins/workspace-plugin.ts | \
+                scripts/api-extractor/* | \
                 packages/react-components/react-components/config/api-extractor.json)
                   run_suite_api=true
                   break
